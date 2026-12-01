@@ -1,0 +1,38 @@
+# 廣告投放銷售預測應用程式主題設定（對應設計草圖：白底卡片、淺灰側邊欄與深紅主視覺）
+
+[theme]
+base = "light"
+primaryColor = "#C92A2A"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8F9FA"
+codeBackgroundColor = "#F1F3F5"
+textColor = "#1F2937"
+linkColor = "#C92A2A"
+borderColor = "#E5E7EB"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "8px"
+buttonRadius = "8px"
+font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseFontSize = 14
+headingFontSizes = ["32px", "24px", "18px", "16px", "14px", "12px"]
+headingFontWeights = [700, 600, 600, 600, 500, 500]
+linkUnderline = false
+paddingTop = "1.5rem"
+paddingBottom = "3rem"
+chartCategoricalColors = ["#C92A2A", "#E03131", "#F08C00", "#495057", "#868E96"]
+dataframeBorderColor = "#E5E7EB"
+dataframeHeaderBackgroundColor = "#F8F9FA"
+dataframeHeaderTextColor = "#1F2937"
+
+[theme.sidebar]
+backgroundColor = "#F3F4F6"
+secondaryBackgroundColor = "#FFFFFF"
+codeBackgroundColor = "#E5E7EB"
+textColor = "#1F2937"
+borderColor = "#E5E7EB"
+primaryColor = "#C92A2A"
+dataframeHeaderBackgroundColor = "#F3F4F6"
+dataframeBorderColor = "#E5E7EB"
