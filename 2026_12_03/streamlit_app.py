@@ -1,0 +1,111 @@
+"""ML 建模工作台 Streamlit 多頁面主程式入口。"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from ml_pipeline import (
+    DATE_COL,
+    DEFAULT_DATASET_PATH,
+    FEATURE_CANDIDATES,
+    SUPPORTED_MODELS,
+    TARGET_COL_DEFAULT,
+    get_feature_candidates,
+    load_modeling_data,
+)
+
+st.set_page_config(
+    page_title="ML 建模工作台",
+    page_icon=":material/analytics:",
+    layout="wide",
+)
+
+
+@st.cache_data(show_spinner=False)
+def get_dataset(path_str: str) -> pd.DataFrame:
+    """載入並快取建模來源 CSV 資料集。"""
+    return load_modeling_data(Path(path_str))
+
+
+def _init_session_state(df: pd.DataFrame) -> None:
+    """集中初始化跨頁面共享的 Session State 鍵值。"""
+    default_features = [c for c in FEATURE_CANDIDATES if c in df.columns]
+    date_min = pd.to_datetime(df[DATE_COL]).min().date() if DATE_COL in df.columns else date(2003, 1, 1)
+    date_max = pd.to_datetime(df[DATE_COL]).max().date() if DATE_COL in df.columns else date(2023, 12, 31)
+    default_split = date(2020, 1, 1)
+    if not (date_min < default_split <= date_max):
+        default_split = date_max
+
+    target_default = (
+        TARGET_COL_DEFAULT if TARGET_COL_DEFAULT in df.columns else str(df.columns[-1])
+    )
+    defaults: dict[str, object] = {
+        "target_col": target_default,
+        "selected_features": default_features,
+        "only_recommended": True,
+        "exclude_low_liquidity": False,
+        "exclude_anomaly": False,
+        "split_mode": "依資料集欄位：開發期(≤2019) 訓練，保留測試期(≥2020) 測試",
+        "custom_split_date": default_split,
+        "cv_folds": 5,
+        "model_name": SUPPORTED_MODELS[0],
+        "rf_n_estimators": 300,
+        "rf_max_depth": 8,
+        "rf_min_samples_leaf": 5,
+        "gb_n_estimators": 200,
+        "gb_learning_rate": 0.05,
+        "gb_max_depth": 4,
+        "ridge_alpha": 1.0,
+        "random_state": 42,
+        "latest_result": None,
+        "experiment_history": [],
+        "run_counter": 0,
+    }
+    for col in get_feature_candidates(df, target_default):
+        defaults[f"feat_{col}"] = col in FEATURE_CANDIDATES
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
+
+
+df = get_dataset(str(DEFAULT_DATASET_PATH))
+_init_session_state(df)
+st.session_state["dataset_df"] = df
+
+pages = [
+    st.Page(
+        "app_pages/data_overview.py",
+        title="1 資料總覽",
+        icon=":material/table_chart:",
+        help="檢視資料筆數、時間區間、資料集切分、品質等級、欄位角色與目標相關係數。",
+        default=True,
+    ),
+    st.Page(
+        "app_pages/model_config.py",
+        title="2 特徵與模型設定",
+        icon=":material/tune:",
+        help="設定目標與特徵欄位、資料篩選、時間切分與交叉驗證折數，並啟動模型訓練。",
+    ),
+    st.Page(
+        "app_pages/evaluation_results.py",
+        title="3 評估結果",
+        icon=":material/monitoring:",
+        help="比較模型與公式基準表現，檢視散佈圖、時間序列預測、殘差分布、特徵重要度與實驗紀錄。",
+    ),
+]
+
+current_page = st.navigation(pages, position="sidebar")
+
+with st.sidebar:
+    st.markdown("### ML 建模工作台")
+    st.space("small")
+    with st.container(border=True):
+        st.caption("目前資料")
+        st.markdown(f"**{DEFAULT_DATASET_PATH.name}**")
+        st.caption(f"{df.shape[0]:,} 列 × {df.shape[1]} 欄")
+
+current_page.run()
