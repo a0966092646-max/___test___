@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+import math
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Literal
@@ -589,6 +590,103 @@ def train_and_evaluate(
         duration_sec=duration_sec,
         pipeline=final_pipe,
     )
+
+
+def _nice_axis_bound(value: float, *, upper: bool) -> float:
+    """將座標軸極值對齊至整齊刻度邊界。"""
+    if value == 0.0:
+        return 0.0
+    magnitude = 10.0 ** math.floor(math.log10(abs(value)))
+    step = magnitude / 5.0 if abs(value) / magnitude < 2.0 else magnitude
+    if upper:
+        return round(math.ceil(value / step) * step, 6)
+    return round(math.floor(value / step) * step, 6)
+
+
+def _fit_equal_scale_grid(
+    x_span: float, y_span: float, max_grid_width: int, max_grid_height: int
+) -> tuple[int, int]:
+    """依座標跨度計算維持 1:1 像素比例的最大網格寬高。"""
+    scale = min(max_grid_width / x_span, max_grid_height / y_span)
+    return max(100, round(x_span * scale)), max(100, round(y_span * scale))
+
+
+def compute_equal_scale_scatter_config(
+    actual_vals: pd.Series | np.ndarray,
+    pred_vals: pd.Series | np.ndarray,
+    *,
+    max_grid_width: int = 590,
+    max_grid_height: int = 228,
+) -> dict[str, Any]:
+    """計算橫軸與縱軸每單位像素距離一致的散佈圖刻度、網格尺寸與響應式斷點。"""
+    actual_arr = np.asarray(actual_vals, dtype=float)
+    pred_arr = np.asarray(pred_vals, dtype=float)
+    actual_min = float(np.nanmin(actual_arr))
+    actual_max = float(np.nanmax(actual_arr))
+    pred_min = float(np.nanmin(pred_arr))
+    pred_max = float(np.nanmax(pred_arr))
+
+    x_min = 0.0 if actual_min >= 0.0 else _nice_axis_bound(actual_min, upper=False)
+    y_min = 0.0 if pred_min >= 0.0 else _nice_axis_bound(pred_min, upper=False)
+    x_max = _nice_axis_bound(actual_max, upper=True)
+    y_max = _nice_axis_bound(pred_max, upper=True)
+    if x_max <= x_min:
+        x_max = x_min + 1.0
+    if y_max <= y_min:
+        y_max = y_min + 1.0
+
+    x_span = x_max - x_min
+    y_span = y_max - y_min
+    grid_width, grid_height = _fit_equal_scale_grid(
+        x_span, y_span, max_grid_width, max_grid_height
+    )
+
+    base_top = 42
+    media: list[dict[str, Any]] = [
+        {
+            "query": {"minWidth": 661},
+            "option": {
+                "grid": {
+                    "top": base_top,
+                    "left": "center",
+                    "width": grid_width,
+                    "height": grid_height,
+                }
+            },
+        }
+    ]
+    for max_container_w in (660, 580, 500, 420):
+        gw, gh = _fit_equal_scale_grid(
+            x_span, y_span, max_container_w - 140, max_grid_height
+        )
+        media.append(
+            {
+                "query": {"maxWidth": max_container_w},
+                "option": {
+                    "grid": {
+                        "top": base_top + max(0, (max_grid_height - gh) // 2),
+                        "left": "center",
+                        "width": gw,
+                        "height": gh,
+                    }
+                },
+            }
+        )
+
+    line_start = max(x_min, y_min)
+    line_end = min(x_max, y_max)
+    return {
+        "x_min": x_min,
+        "x_max": x_max,
+        "y_min": y_min,
+        "y_max": y_max,
+        "line_start": line_start,
+        "line_end": line_end,
+        "grid_width": grid_width,
+        "grid_height": grid_height,
+        "grid_top": base_top,
+        "media": media,
+    }
 
 
 def build_experiment_record(result: TrainingResult) -> dict[str, Any]:

@@ -1,0 +1,39 @@
+# 英鎊期貨 ML 平台主題設定（淺色主畫面卡片＋潔淨白底側邊欄＋深海藍主色）
+
+[theme]
+base = "light"
+primaryColor = "#1B4F9C"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#FFFFFF"
+codeBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"
+linkColor = "#1B4F9C"
+borderColor = "#E2E8F0"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "8px"
+buttonRadius = "8px"
+font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseFontSize = 14
+headingFontSizes = ["28px", "22px", "18px", "16px", "14px", "12px"]
+headingFontWeights = [700, 600, 600, 600, 500, 500]
+linkUnderline = false
+paddingTop = "1.5rem"
+paddingBottom = "2.5rem"
+chartCategoricalColors = ["#1B4F9C", "#D97706", "#059669", "#7C3AED", "#DC2626", "#0891B2"]
+dataframeBorderColor = "#E2E8F0"
+dataframeHeaderBackgroundColor = "#F8FAFC"
+dataframeHeaderTextColor = "#334155"
+
+[theme.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8FAFC"
+codeBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"
+borderColor = "#E2E8F0"
+primaryColor = "#1B4F9C"
+linkColor = "#1B4F9C"
+dataframeHeaderBackgroundColor = "#F8FAFC"
+dataframeBorderColor = "#E2E8F0"

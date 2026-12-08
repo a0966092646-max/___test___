@@ -23,6 +23,7 @@ from ml_pipeline import (  # noqa: E402
     SplitConfig,
     apply_data_filters,
     compute_dataset_overview,
+    compute_equal_scale_scatter_config,
     load_modeling_data,
     split_train_test,
     train_and_evaluate,
@@ -142,6 +143,23 @@ class TestMLPipeline(unittest.TestCase):
                 model_cfg=ModelConfig(),
             )
 
+    def test_equal_scale_scatter_config(self) -> None:
+        cfg = compute_equal_scale_scatter_config([37.0, 678.0], [67.98, 292.12])
+        self.assertEqual(cfg["x_min"], 0.0)
+        self.assertEqual(cfg["x_max"], 700.0)
+        self.assertEqual(cfg["y_min"], 0.0)
+        self.assertEqual(cfg["y_max"], 300.0)
+        self.assertEqual(cfg["line_start"], 0.0)
+        self.assertEqual(cfg["line_end"], 300.0)
+        px_per_unit_x = float(cfg["grid_width"]) / (float(cfg["x_max"]) - float(cfg["x_min"]))
+        px_per_unit_y = float(cfg["grid_height"]) / (float(cfg["y_max"]) - float(cfg["y_min"]))
+        self.assertAlmostEqual(px_per_unit_x, px_per_unit_y, places=4)
+        for entry in cfg["media"]:
+            grid = entry["option"]["grid"]
+            media_px_x = float(grid["width"]) / (float(cfg["x_max"]) - float(cfg["x_min"]))
+            media_px_y = float(grid["height"]) / (float(cfg["y_max"]) - float(cfg["y_min"]))
+            self.assertAlmostEqual(media_px_x, media_px_y, places=2)
+
 
 class TestStreamlitWorkbench(unittest.TestCase):
     """使用 Streamlit AppTest 驗證 3 頁導覽、設定訓練與評估結果呈現。"""
@@ -152,6 +170,8 @@ class TestStreamlitWorkbench(unittest.TestCase):
         self.assertFalse(at.exception, msg=f"Overview page failed: {at.exception}")
         self.assertEqual([m.label for m in at.metric], ["總筆數", "欄位數", "日期區間", "缺值欄位"])
         self.assertEqual(at.metric[0].value, "5,350")
+        self.assertEqual(at.metric[2].value, "2003 – 2023")
+        self.assertEqual(at.metric[2].delta, "2003-01-16 ~ 2023-10-19")
 
         # 訓練前進入第 3 頁：基準 MAE 應為 40.55，其餘指標為 —
         at.switch_page("app_pages/evaluation_results.py").run()

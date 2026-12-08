@@ -12,6 +12,7 @@ from ml_pipeline import (
     TARGET_COL_DEFAULT,
     TrainingResult,
     compute_baseline_mae_recommended,
+    compute_equal_scale_scatter_config,
 )
 
 
@@ -130,33 +131,73 @@ with row1_left:
         else:
             eval_df = result.eval_df
             scatter_df = eval_df[["實際值", "預測值", DATE_COL]].copy()
-            min_val = float(min(scatter_df["實際值"].min(), scatter_df["預測值"].min()))
-            max_val = float(max(scatter_df["實際值"].max(), scatter_df["預測值"].max()))
+            layout = compute_equal_scale_scatter_config(
+                scatter_df["實際值"], scatter_df["預測值"]
+            )
+            grid_w = int(layout["grid_width"])
+            grid_h = int(layout["grid_height"])
+            grid_top = int(layout["grid_top"])
+
+            scatter_series: list[dict[str, object]] = [
+                {
+                    "name": "測試樣本",
+                    "type": "scatter",
+                    "symbolSize": 6,
+                    "itemStyle": {"color": "#2563EB", "opacity": 0.65},
+                    "encode": {
+                        "x": "實際值",
+                        "y": "預測值",
+                        "tooltip": [DATE_COL, "實際值", "預測值"],
+                    },
+                }
+            ]
+            line_start = float(layout["line_start"])
+            line_end = float(layout["line_end"])
+            if line_end > line_start:
+                scatter_series.append(
+                    {
+                        "name": "預測 Y = 實際 Y",
+                        "type": "line",
+                        "silent": True,
+                        "showSymbol": False,
+                        "lineStyle": {"color": "#DC2626", "type": "dashed", "width": 1.5},
+                        "data": [[line_start, line_start], [line_end, line_end]],
+                    }
+                )
+
             st.echarts_chart(
                 {
-                    "tooltip": {"trigger": "item"},
-                    "grid": {"top": 24, "right": 20, "bottom": 42, "left": 52},
-                    "dataset": {"source": scatter_df},
-                    "xAxis": {"type": "value", "name": "實際 Y", "nameLocation": "middle", "nameGap": 26},
-                    "yAxis": {"type": "value", "name": "預測 Y"},
-                    "series": [
-                        {
-                            "name": "測試樣本",
-                            "type": "scatter",
-                            "symbolSize": 6,
-                            "itemStyle": {"color": "#2563EB", "opacity": 0.65},
-                            "encode": {"x": "實際值", "y": "預測值", "tooltip": [DATE_COL, "實際值", "預測值"]},
-                            "markLine": {
-                                "silent": True,
-                                "symbol": "none",
-                                "lineStyle": {"color": "#DC2626", "type": "dashed", "width": 1.5},
-                                "data": [[{"coord": [min_val, min_val]}, {"coord": [max_val, max_val]}]],
-                            },
-                        }
-                    ],
+                    "baseOption": {
+                        "tooltip": {"trigger": "item"},
+                        "legend": {"top": 0},
+                        "grid": {
+                            "top": grid_top,
+                            "left": "center",
+                            "width": grid_w,
+                            "height": grid_h,
+                        },
+                        "dataset": {"source": scatter_df},
+                        "xAxis": {
+                            "type": "value",
+                            "name": "實際 Y",
+                            "nameLocation": "middle",
+                            "nameGap": 26,
+                            "min": layout["x_min"],
+                            "max": layout["x_max"],
+                        },
+                        "yAxis": {
+                            "type": "value",
+                            "name": "預測 Y",
+                            "min": layout["y_min"],
+                            "max": layout["y_max"],
+                        },
+                        "series": scatter_series,
+                    },
+                    "media": layout["media"],
                 },
-                height=300,
-                alt=f"{result.model_name} 測試期預測值與實際值散佈圖及理想對角線",
+                width="stretch",
+                height=316,
+                alt=f"{result.model_name} 測試期預測值與實際值散佈圖及 45 度預測 Y 等於實際 Y 虛線",
             )
 
 with row1_right:

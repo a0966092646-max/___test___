@@ -26,9 +26,16 @@ with kpi_cols[0]:
 with kpi_cols[1]:
     st.metric("欄位數", f"{overview.col_count:,}", border=True, height="stretch")
 with kpi_cols[2]:
+    has_dates = overview.date_min != "—" and overview.date_max != "—"
+    date_span = f"{overview.date_min[:4]} – {overview.date_max[:4]}" if has_dates else "—"
+    date_detail = f"{overview.date_min} ~ {overview.date_max}" if has_dates else None
     st.metric(
         "日期區間",
-        f"{overview.date_min} ~ {overview.date_max}",
+        date_span,
+        delta=date_detail,
+        delta_color="off",
+        delta_arrow="off",
+        help=f"完整日期區間：{date_detail}" if date_detail else None,
         border=True,
         height="stretch",
     )
