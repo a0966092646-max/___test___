@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>終端機 AI 開發入門工作坊</title>
+  <meta name="description" content="三個小時的實戰入門工作坊：學會直接在專案資料夾裡與終端機 AI 協作讀檔、修改程式、執行測試並建立安全護欄。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      /* Midnight Galaxy Core Palette */
+      --galaxy-deep: #2b1e3e;
+      --galaxy-cosmic: #4a4e8f;
+      --galaxy-lavender: #a490c2;
+      --galaxy-silver: #e6e6fa;
+
+      /* Page Surfaces & Text Hierarchy */
+      --canvas: #2b1e3e;
+      --canvas-muted: #35264c;
+      --ink: #e6e6fa;
+      --ink-soft: #cdc7e6;
+      --ink-quiet: #a490c2;
+      --rule: rgba(164, 144, 194, 0.26);
+      --rule-strong: rgba(164, 144, 194, 0.50);
+
+      /* Interactive Accents */
+      --btn-bg: #a490c2;
+      --btn-hover: #e6e6fa;
+      --btn-ink: #1d132b;
+
+      /* Studio Terminal Surface */
+      --studio-bg: #1e142d;
+      --studio-sidebar: #251937;
+      --studio-border: #4a4e8f;
+      --studio-ink: #e6e6fa;
+      --studio-muted: #b8add1;
+
+      /* Typography — Midnight Galaxy: FreeSans Bold + FreeSans */
+      --font-header: "FreeSans", "Noto Sans TC", -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", sans-serif;
+      --font-body: "FreeSans", "Noto Sans TC", -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+      /* Layout Metrics */
+      --max-w: 1200px;
+      --gutter: clamp(1.25rem, 4.5vw, 3.5rem);
+      --radius-sm: 6px;
+      --radius-lg: 14px;
+      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font-body);
+      font-size: 16px;
+      line-height: 1.8;
+      overflow-x: hidden;
+    }
+
+    ::selection {
+      background: var(--galaxy-lavender);
+      color: var(--btn-ink);
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--galaxy-silver);
+      outline-offset: 3px;
+      border-radius: 4px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-w);
+      margin-inline: auto;
+      padding-inline: var(--gutter);
+    }
+
+    /* ==========================================================================
+       1. TOP NAVIGATION BAR
+       ========================================================================== */
+    .site-nav {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(43, 30, 62, 0.90);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .site-nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 68px;
+      gap: 1.5rem;
+    }
+
+    .brand-name {
+      font-family: var(--font-header);
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--ink);
+    }
+
+    .nav-menu {
+      display: flex;
+      align-items: center;
+      gap: 2rem;
+      font-size: 0.9rem;
+      color: var(--ink-soft);
+    }
+
+    .nav-menu a {
+      transition: color 0.16s ease;
+    }
+
+    .nav-menu a:hover {
+      color: var(--galaxy-silver);
+    }
+
+    .nav-register-link {
+      padding: 0.48rem 1.05rem;
+      border-radius: var(--radius-sm);
+      background: var(--galaxy-cosmic);
+      color: var(--galaxy-silver);
+      font-weight: 500;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+
+    .nav-register-link:hover {
+      background: var(--galaxy-lavender);
+      color: var(--btn-ink);
+    }
+
+    @media (max-width: 640px) {
+      .nav-hide-sm {
+        display: none;
+      }
+    }
+
+    /* ==========================================================================
+       2. HERO — FULL-SPAN STATEMENT + PANORAMIC TERMINAL STUDIO
+       ========================================================================== */
+    .hero-section {
+      padding-top: clamp(3.25rem, 7vw, 6rem);
+      padding-bottom: clamp(4rem, 8vw, 7rem);
+    }
+
+    .hero-headline {
+      margin: 0 0 clamp(2rem, 4vw, 3rem);
+      font-family: var(--font-header);
+      font-weight: 700;
+      font-size: clamp(2.5rem, 5.8vw, 4.75rem);
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      max-width: 15em;
+      color: var(--ink);
+    }
+
+    .hero-subgrid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: clamp(2rem, 5vw, 4.5rem);
+      align-items: end;
+      margin-bottom: clamp(3rem, 6vw, 4.5rem);
+    }
+
+    @media (max-width: 860px) {
+      .hero-subgrid {
+        grid-template-columns: 1fr;
+        align-items: start;
+      }
+    }
+
+    .hero-lead {
+      margin: 0 0 1.85rem;
+      max-width: 36em;
+      font-size: clamp(1.04rem, 1.35vw, 1.15rem);
+      line-height: 1.85;
+      color: var(--ink-soft);
+    }
+
+    .hero-cta-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.9rem;
+    }
+
+    .cta-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.88rem 1.6rem;
+      border-radius: var(--radius-sm);
+      background: var(--btn-bg);
+      color: var(--btn-ink);
+      font-weight: 700;
+      font-size: 0.95rem;
+      transition: background-color 0.16s ease;
+    }
+
+    .cta-primary:hover {
+      background: var(--btn-hover);
+    }
+
+    .cta-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.88rem 1.45rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--rule-strong);
+      background: transparent;
+      color: var(--ink);
+      font-weight: 500;
+      font-size: 0.95rem;
+      transition: background-color 0.16s ease, border-color 0.16s ease;
+    }
+
+    .cta-secondary:hover {
+      background: var(--canvas-muted);
+      border-color: var(--ink);
+    }
+
+    /* Horizontal specification ledger (right side of hero subgrid) */
+    .spec-ledger {
+      margin: 0;
+      border-top: 1px solid var(--rule-strong);
+    }
+
+    .spec-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 1.5rem;
+      padding-block: 0.85rem;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .spec-row dt {
+      font-size: 0.86rem;
+      color: var(--ink-quiet);
+    }
+
+    .spec-row dd {
+      margin: 0;
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: var(--ink);
+      text-align: right;
+    }
+
+    /* Panoramic Dual-Pane Terminal Studio */
+    .studio-frame {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      background: var(--studio-bg);
+      color: var(--studio-ink);
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--studio-border);
+      overflow: hidden;
+      box-shadow: 0 28px 60px -22px rgba(14, 9, 24, 0.65);
+    }
+
+    @media (max-width: 880px) {
+      .studio-frame {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .studio-sidebar {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 1.75rem;
+      padding: 1.5rem;
+      background: var(--studio-sidebar);
+      border-right: 1px solid var(--studio-border);
+    }
+
+    @media (max-width: 880px) {
+      .studio-sidebar {
+        border-right: none;
+        border-bottom: 1px solid var(--studio-border);
+      }
+    }
+
+    .studio-label {
+      margin: 0 0 0.75rem;
+      font-size: 0.82rem;
+      color: var(--studio-muted);
+      font-weight: 500;
+    }
+
+    .studio-tabs {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+
+    @media (max-width: 880px) {
+      .studio-tabs {
+        flex-direction: row;
+        flex-wrap: wrap;
+      }
+    }
+
+    .studio-tab {
+      text-align: left;
+      padding: 0.65rem 0.9rem;
+      border-radius: var(--radius-sm);
+      font-size: 0.9rem;
+      color: var(--studio-muted);
+      border: 1px solid transparent;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+
+    .studio-tab:hover {
+      color: var(--studio-ink);
+      background: rgba(230, 230, 250, 0.08);
+    }
+
+    .studio-tab[aria-selected="true"] {
+      background: var(--galaxy-lavender);
+      color: var(--btn-ink);
+      font-weight: 700;
+    }
+
+    .folder-tree {
+      margin: 0;
+      padding: 1rem;
+      border-radius: var(--radius-sm);
+      background: rgba(20, 13, 32, 0.72);
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      line-height: 1.75;
+      color: var(--studio-muted);
+      list-style: none;
+    }
+
+    .folder-tree li {
+      padding-left: 0.35rem;
+      border-radius: 3px;
+      transition: color 0.16s ease, background-color 0.16s ease;
+    }
+
+    .folder-tree li.is-focus {
+      color: var(--galaxy-silver);
+      background: rgba(74, 78, 143, 0.36);
+    }
+
+    .studio-main {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 1.65rem clamp(1.25rem, 3vw, 2.25rem);
+      min-height: 350px;
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      line-height: 1.75;
+    }
+
+    .term-flow {
+      display: flex;
+      flex-direction: column;
+      gap: 0.95rem;
+    }
+
+    .term-cmd-row {
+      color: var(--galaxy-silver);
+    }
+
+    .term-sigil {
+      color: var(--galaxy-lavender);
+      margin-right: 0.5rem;
+    }
+
+    .term-status-note {
+      color: var(--studio-muted);
+    }
+
+    .term-result-box {
+      padding: 1rem 1.15rem;
+      border-radius: 8px;
+      background: rgba(230, 230, 250, 0.06);
+      border-left: 3px solid var(--galaxy-lavender);
+      color: var(--studio-ink);
+    }
+
+    .term-result-box.is-pending {
+      border-left-color: var(--galaxy-cosmic);
+    }
+
+    .diff-plus {
+      color: var(--galaxy-silver);
+    }
+
+    .diff-minus {
+      color: #d6a4c8;
+    }
+
+    .studio-footer-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem;
+      margin-top: 1.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--studio-border);
+      font-family: var(--font-body);
+      font-size: 0.88rem;
+    }
+
+    .studio-state-text {
+      color: var(--studio-muted);
+    }
+
+    .studio-state-text strong {
+      color: var(--studio-ink);
+    }
+
+    .studio-action-btns {
+      display: flex;
+      gap: 0.55rem;
+    }
+
+    .btn-allow {
+      padding: 0.45rem 0.95rem;
+      border-radius: var(--radius-sm);
+      background: var(--galaxy-lavender);
+      color: var(--btn-ink);
+      font-weight: 700;
+      font-size: 0.84rem;
+      transition: background-color 0.16s ease;
+    }
+
+    .btn-allow:hover {
+      background: var(--galaxy-silver);
+    }
+
+    .btn-cancel {
+      padding: 0.45rem 0.9rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--studio-border);
+      color: var(--studio-ink);
+      font-size: 0.84rem;
+      transition: background-color 0.16s ease;
+    }
+
+    .btn-cancel:hover {
+      background: rgba(230, 230, 250, 0.10);
+    }
+
+    /* ==========================================================================
+       3. THREE LEARNING STAGES — OPEN HORIZONTAL LEDGER (NO CARDS)
+       ========================================================================== */
+    .stages-section {
+      padding-top: clamp(4.5rem, 8vw, 7.5rem);
+      padding-bottom: clamp(4.5rem, 8vw, 7.5rem);
+      border-top: 1px solid var(--rule);
+    }
+
+    .stages-header-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 1.5rem 3rem;
+      align-items: end;
+      margin-bottom: clamp(2.75rem, 5vw, 4rem);
+    }
+
+    @media (max-width: 780px) {
+      .stages-header-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .section-heading {
+      margin: 0;
+      font-family: var(--font-header);
+      font-weight: 700;
+      font-size: clamp(1.9rem, 3.4vw, 2.7rem);
+      line-height: 1.22;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .section-intro-copy {
+      margin: 0;
+      max-width: 38em;
+      color: var(--ink-soft);
+      line-height: 1.85;
+    }
+
+    .stage-ledger {
+      border-top: 2px solid var(--galaxy-lavender);
+    }
+
+    .stage-row {
+      display: grid;
+      grid-template-columns: 190px minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: clamp(1.5rem, 3.5vw, 3rem);
+      padding-block: clamp(2.25rem, 4.5vw, 3.25rem);
+      border-bottom: 1px solid var(--rule-strong);
+      align-items: start;
+    }
+
+    @media (max-width: 980px) {
+      .stage-row {
+        grid-template-columns: 160px minmax(0, 1fr);
+      }
+      .stage-terminal-note {
+        grid-column: 2;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .stage-row {
+        grid-template-columns: 1fr;
+        gap: 1.15rem;
+      }
+      .stage-terminal-note {
+        grid-column: 1;
+      }
+    }
+
+    .stage-index-col {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .stage-step-num {
+      font-family: var(--font-header);
+      font-weight: 700;
+      font-size: 2.15rem;
+      line-height: 1.1;
+      color: var(--galaxy-lavender);
+    }
+
+    .stage-step-time {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .stage-step-shift {
+      font-size: 0.84rem;
+      color: var(--ink-quiet);
+      line-height: 1.55;
+    }
+
+    .stage-body-col h3 {
+      margin: 0 0 0.75rem;
+      font-family: var(--font-header);
+      font-weight: 700;
+      font-size: clamp(1.25rem, 2vw, 1.5rem);
+      line-height: 1.35;
+      color: var(--ink);
+    }
+
+    .stage-body-col p {
+      margin: 0 0 1.2rem;
+      max-width: 40em;
+      color: var(--ink-soft);
+      line-height: 1.8;
+    }
+
+    .stage-checklist {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+
+    .stage-checklist li {
+      position: relative;
+      padding-left: 1.15rem;
+      font-size: 0.94rem;
+      color: var(--ink);
+    }
+
+    .stage-checklist li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0.68em;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--galaxy-lavender);
+    }
+
+    .stage-terminal-note {
+      padding: 1.2rem 1.25rem;
+      border-radius: var(--radius-sm);
+      background: var(--studio-bg);
+      border: 1px solid var(--galaxy-cosmic);
+      color: var(--galaxy-silver);
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+
+    .stage-terminal-caption {
+      font-size: 0.8rem;
+      color: var(--galaxy-lavender);
+      font-weight: 500;
+    }
+
+    .stage-terminal-note code {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.65;
+      color: var(--galaxy-silver);
+      word-break: break-word;
+    }
+
+    /* ==========================================================================
+       4. FAQ — WARM SAND ANCHOR BLOCK + OPEN DISCLOSURE LIST
+       ========================================================================== */
+    .faq-section {
+      padding-top: clamp(4rem, 8vw, 7rem);
+      padding-bottom: clamp(4.5rem, 8vw, 7.5rem);
+    }
+
+    .faq-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+      gap: clamp(2.25rem, 5vw, 4.5rem);
+      align-items: start;
+    }
+
+    @media (max-width: 880px) {
+      .faq-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .faq-sand-panel {
+      padding: clamp(1.75rem, 3.5vw, 2.5rem);
+      border-radius: var(--radius-lg);
+      background: var(--galaxy-cosmic);
+      color: var(--galaxy-silver);
+    }
+
+    .faq-sand-panel h2 {
+      margin: 0 0 1rem;
+      font-family: var(--font-header);
+      font-weight: 700;
+      font-size: clamp(1.75rem, 3vw, 2.25rem);
+      line-height: 1.22;
+      color: var(--galaxy-silver);
+    }
+
+    .faq-sand-panel p {
+      margin: 0;
+      color: #dedbf5;
+      line-height: 1.8;
+      font-size: 0.96rem;
+    }
+
+    .faq-list {
+      border-top: 1px solid var(--rule-strong);
+    }
+
+    .faq-item {
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .faq-trigger {
+      width: 100%;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1.5rem;
+      padding: 1.4rem 0;
+      text-align: left;
+    }
+
+    .faq-q-text {
+      font-size: 1.07rem;
+      font-weight: 700;
+      line-height: 1.55;
+      color: var(--ink);
+      transition: color 0.16s ease;
+    }
+
+    .faq-trigger:hover .faq-q-text {
+      color: var(--galaxy-lavender);
+    }
+
+    .faq-mark {
+      flex-shrink: 0;
+      width: 24px;
+      height: 24px;
+      margin-top: 0.18rem;
+      position: relative;
+      border-radius: 50%;
+      background: var(--canvas-muted);
+      transition: background-color 0.18s ease;
+    }
+
+    .faq-mark::before,
+    .faq-mark::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 10px;
+      height: 1.5px;
+      background: var(--ink);
+      transform: translate(-50%, -50%);
+      transition: transform 0.22s var(--ease), opacity 0.2s ease;
+    }
+
+    .faq-mark::after {
+      transform: translate(-50%, -50%) rotate(90deg);
+    }
+
+    .faq-item.is-open .faq-mark {
+      background: var(--galaxy-cosmic);
+    }
+
+    .faq-item.is-open .faq-mark::before {
+      background: var(--galaxy-silver);
+    }
+
+    .faq-item.is-open .faq-mark::after {
+      transform: translate(-50%, -50%) rotate(0deg);
+      opacity: 0;
+    }
+
+    .faq-answer-panel {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 0.28s var(--ease);
+    }
+
+    .faq-item.is-open .faq-answer-panel {
+      grid-template-rows: 1fr;
+    }
+
+    .faq-answer-overflow {
+      overflow: hidden;
+    }
+
+    .faq-answer-copy {
+      margin: 0;
+      padding-bottom: 1.55rem;
+      max-width: 44em;
+      color: var(--ink-soft);
+      line-height: 1.85;
+    }
+
+    /* ==========================================================================
+       5. CLOSING INVITATION & FOOTER
+       ========================================================================== */
+    .closing-band {
+      padding-block: clamp(4rem, 7vw, 6rem);
+      background: #221733;
+      border-top: 1px solid var(--galaxy-cosmic);
+      color: var(--galaxy-silver);
+    }
+
+    .closing-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: clamp(2rem, 5vw, 4.5rem);
+      align-items: center;
+    }
+
+    @media (max-width: 860px) {
+      .closing-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .closing-heading {
+      margin: 0 0 1rem;
+      font-family: var(--font-header);
+      font-weight: 700;
+      font-size: clamp(1.8rem, 3.2vw, 2.5rem);
+      line-height: 1.24;
+    }
+
+    .closing-copy {
+      margin: 0 0 1.75rem;
+      max-width: 36em;
+      color: var(--ink-soft);
+      line-height: 1.85;
+    }
+
+    .prep-inline {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem 1rem;
+    }
+
+    .prep-code-pill {
+      padding: 0.65rem 0.95rem;
+      border-radius: var(--radius-sm);
+      background: #170f24;
+      border: 1px solid var(--galaxy-cosmic);
+      font-family: var(--font-mono);
+      font-size: 0.84rem;
+      color: var(--galaxy-silver);
+    }
+
+    .prep-copy-btn {
+      padding: 0.65rem 1rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--galaxy-lavender);
+      color: var(--galaxy-silver);
+      font-size: 0.88rem;
+      font-weight: 500;
+      transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+
+    .prep-copy-btn:hover {
+      background: var(--galaxy-lavender);
+      border-color: var(--galaxy-lavender);
+      color: var(--btn-ink);
+    }
+
+    .closing-action-box {
+      padding: clamp(1.65rem, 3vw, 2.25rem);
+      border-radius: var(--radius-lg);
+      background: var(--galaxy-deep);
+      border: 1px solid var(--galaxy-cosmic);
+    }
+
+    .closing-action-box h3 {
+      margin: 0 0 0.65rem;
+      font-family: var(--font-header);
+      font-weight: 700;
+      font-size: 1.2rem;
+      color: var(--galaxy-silver);
+    }
+
+    .closing-action-box p {
+      margin: 0 0 1.35rem;
+      font-size: 0.92rem;
+      color: var(--studio-muted);
+      line-height: 1.75;
+    }
+
+    .register-action-btn {
+      width: 100%;
+      padding: 0.92rem 1.4rem;
+      border-radius: var(--radius-sm);
+      background: var(--btn-bg);
+      color: var(--btn-ink);
+      font-weight: 700;
+      font-size: 0.96rem;
+      transition: background-color 0.16s ease;
+    }
+
+    .register-action-btn:hover {
+      background: var(--btn-hover);
+    }
+
+    .action-feedback {
+      margin: 0.85rem 0 0;
+      min-height: 1.4em;
+      font-size: 0.85rem;
+      color: var(--galaxy-lavender);
+    }
+
+    .site-footer {
+      background: #181024;
+      color: var(--galaxy-lavender);
+      padding-block: 1.75rem;
+      font-size: 0.86rem;
+    }
+
+    .footer-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.75rem 1.5rem;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="site-nav">
+    <div class="container site-nav-inner">
+      <a href="#top" class="brand-name">終端機 AI 開發入門工作坊</a>
+      <nav class="nav-menu" aria-label="頁面導覽">
+        <a href="#stages" class="nav-hide-sm">三個學習階段</a>
+        <a href="#faq" class="nav-hide-sm">常見問題</a>
+        <a href="#register" class="nav-register-link">報名工作坊</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- =======================================================================
+         HERO: FULL-SPAN STATEMENT + PANORAMIC TERMINAL STUDIO
+         ======================================================================= -->
+    <section class="hero-section" aria-labelledby="hero-title">
+      <div class="container">
+        <h1 id="hero-title" class="hero-headline">
+          把 AI 放進你的專案資料夾
+        </h1>
+
+        <div class="hero-subgrid">
+          <div>
+            <p class="hero-lead">
+              不再於瀏覽器視窗與程式碼編輯器之間來回搬運片段。這場三個小時的入門工作坊，帶你在命令列裡讓 AI 直接看懂目錄結構、提出可審查的跨檔修改，並在確認後跑完測試。
+            </p>
+            <div class="hero-cta-group">
+              <a href="#stages" class="cta-primary">瀏覽三個學習階段</a>
+              <a href="#faq" class="cta-secondary">先看常見問題</a>
+            </div>
+          </div>
+
+          <dl class="spec-ledger">
+            <div class="spec-row">
+              <dt>課程時間</dt>
+              <dd>3 小時現場實作</dd>
+            </div>
+            <div class="spec-row">
+              <dt>適合起點</dt>
+              <dd>不需先背終端機指令</dd>
+            </div>
+            <div class="spec-row">
+              <dt>支援電腦</dt>
+              <dd>macOS 與 Windows 皆可</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- Wide Dual-Pane Interactive Studio -->
+        <aside class="studio-frame" aria-label="終端機工作坊互動體驗區">
+          <div class="studio-sidebar">
+            <div>
+              <p class="studio-label">點選一個課堂任務體驗流程</p>
+              <div class="studio-tabs" role="tablist" aria-label="切換終端機操作情境">
+                <button type="button" class="studio-tab" role="tab" aria-selected="true" data-scene="scan">盤點專案資料夾</button>
+                <button type="button" class="studio-tab" role="tab" aria-selected="false" data-scene="edit">提出修改並確認</button>
+                <button type="button" class="studio-tab" role="tab" aria-selected="false" data-scene="test">修復後執行測試</button>
+              </div>
+            </div>
+
+            <div>
+              <p class="studio-label">目前所在目錄 ~/workshop-demo</p>
+              <ul class="folder-tree" id="folder-tree" aria-label="專案目錄結構">
+                <li data-file="root">workshop-demo/</li>
+                <li data-file="pkg">├── package.json</li>
+                <li data-file="rules">├── PROJECT.md</li>
+                <li data-file="cart">├── src/cart.js</li>
+                <li data-file="test">└── tests/cart.test.js</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="studio-main" id="studio-main" aria-live="polite">
+            <!-- Rendered by JS -->
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         THREE LEARNING STAGES: OPEN HORIZONTAL LEDGER
+         ======================================================================= -->
+    <section id="stages" class="stages-section" aria-labelledby="stages-title">
+      <div class="container">
+        <div class="stages-header-grid">
+          <h2 id="stages-title" class="section-heading">三個循序漸進的學習階段</h2>
+          <p class="section-intro-copy">
+            課程依實際開發節奏拆成三段，不死記系統參數，而是先建立對話直覺，再練習限定修改範圍，最後加上隨時能復原的版本控制護欄。
+          </p>
+        </div>
+
+        <div class="stage-ledger">
+          <!-- Stage 1 -->
+          <article class="stage-row">
+            <div class="stage-index-col">
+              <div class="stage-step-num">階段 1</div>
+              <div class="stage-step-time">第 1 小時</div>
+              <div class="stage-step-shift">破除黑框恐懼，建立命令列對話直覺</div>
+            </div>
+            <div class="stage-body-col">
+              <h3>打開終端機，讓 AI 帶你認識資料夾</h3>
+              <p>
+                從設定工作目錄開始，學會分辨目前所在路徑，並用白話中文請 AI 幫忙盤點陌生專案的檔案分工與啟動方法，先看懂再決定下一步。
+              </p>
+              <ul class="stage-checklist">
+                <li>配置好用的 macOS 或 Windows 終端機視窗</li>
+                <li>用唯讀提問方式快速掌握專案結構與進入點</li>
+                <li>看懂 AI 搜尋檔案與讀取設定的思考紀錄</li>
+              </ul>
+            </div>
+            <div class="stage-terminal-note">
+              <span class="stage-terminal-caption">這個階段會練習的指令</span>
+              <code>$ ai "先不要修改檔案，幫我整理這個資料夾的主要進入點與啟動指令"</code>
+            </div>
+          </article>
+
+          <!-- Stage 2 -->
+          <article class="stage-row">
+            <div class="stage-index-col">
+              <div class="stage-step-num">階段 2</div>
+              <div class="stage-step-time">第 2 小時</div>
+              <div class="stage-step-shift">寫清專案規則，精準控制修改範圍</div>
+            </div>
+            <div class="stage-body-col">
+              <h3>給對背景與規範，讓修改只發生在對的地方</h3>
+              <p>
+                同樣的 AI 模型，給清楚專案規則準確率會大幅提升。你會親手寫一份說明檔、把需求拆成小步驟，並在套用前先審查修改前後差異。
+              </p>
+              <ul class="stage-checklist">
+                <li>撰寫 PROJECT.md 固定命名習慣與禁區</li>
+                <li>限定單次任務目標，避免無關檔案被更動</li>
+                <li>在終端機直接閱讀 Diff 新增與刪除行數</li>
+              </ul>
+            </div>
+            <div class="stage-terminal-note">
+              <span class="stage-terminal-caption">這個階段會練習的指令</span>
+              <code>$ ai "依照 PROJECT.md 規範補上登入逾時提示，改完後列出變更摘要"</code>
+            </div>
+          </article>
+
+          <!-- Stage 3 -->
+          <article class="stage-row">
+            <div class="stage-index-col">
+              <div class="stage-step-num">階段 3</div>
+              <div class="stage-step-time">第 3 小時</div>
+              <div class="stage-step-shift">建立版本控制護欄，帶走可複用流程</div>
+            </div>
+            <div class="stage-body-col">
+              <h3>用 Git 替每次實驗買保險，收斂日常工作流</h3>
+              <p>
+                敢讓 AI 動手的前提，是改錯了隨時能乾淨復原。這段會帶你建立開分支、寫入前人工確認與跑測試的習慣，並打包一套屬於自己的範本。
+              </p>
+              <ul class="stage-checklist">
+                <li>每次讓 AI 修改前先切出獨立 Git 分支</li>
+                <li>區分唯讀探索與必須確認才寫入的權限</li>
+                <li>帶走可直接套用到工作專案的提示詞清單</li>
+              </ul>
+            </div>
+            <div class="stage-terminal-note">
+              <span class="stage-terminal-caption">這個階段會練習的指令</span>
+              <code>$ git switch -c try/update-copy &amp;&amp; ai "修改首頁文案並執行檢查"</code>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         FAQ: WARM SAND ANCHOR BLOCK + OPEN DISCLOSURE LIST
+         ======================================================================= -->
+    <section id="faq" class="faq-section" aria-labelledby="faq-title">
+      <div class="container faq-grid">
+        <aside class="faq-sand-panel">
+          <h2 id="faq-title">常見問題</h2>
+          <p>
+            報名之前多數人會確認的事都整理在右側。如果你的電腦環境比較特別，也能在報名表單先留言告訴我們。
+          </p>
+        </aside>
+
+        <div class="faq-list">
+          <div class="faq-item is-open">
+            <button type="button" class="faq-trigger" aria-expanded="true" aria-controls="faq-a1" id="faq-q1">
+              <span class="faq-q-text">平常只用圖形介面，幾乎沒開過終端機，跟得上嗎？</span>
+              <span class="faq-mark" aria-hidden="true"></span>
+            </button>
+            <div class="faq-answer-panel" id="faq-a1" role="region" aria-labelledby="faq-q1">
+              <div class="faq-answer-overflow">
+                <p class="faq-answer-copy">
+                  跟得上。工作坊從打開終端機視窗開始一步步帶做，不要求預先記憶任何指令。只要會基本資料夾整理與複製貼上，第一小時就能跟著 AI 完成專案探索。
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a2" id="faq-q2">
+              <span class="faq-q-text">用 Windows 電腦會不會跟講師的 Mac 操作差很多？</span>
+              <span class="faq-mark" aria-hidden="true"></span>
+            </button>
+            <div class="faq-answer-panel" id="faq-a2" role="region" aria-labelledby="faq-q2">
+              <div class="faq-answer-overflow">
+                <p class="faq-answer-copy">
+                  不會造成困擾。講義會並排標示 Windows（PowerShell）與 macOS（Terminal）少數環境指令的對照；進入 AI 對話與修改檔案階段後，兩邊操作幾乎完全一致。
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a3" id="faq-q3">
+              <span class="faq-q-text">跟平常在網頁上用 ChatGPT 或 Claude 聊天有什麼差別？</span>
+              <span class="faq-mark" aria-hidden="true"></span>
+            </button>
+            <div class="faq-answer-panel" id="faq-a3" role="region" aria-labelledby="faq-q3">
+              <div class="faq-answer-overflow">
+                <p class="faq-answer-copy">
+                  網頁版需要你人工複製程式碼與錯誤訊息來回貼上；終端機裡的 AI 直接位於專案目錄內，能自己搜尋關聯檔案、提出多檔修改，還能跑測試驗證是否改壞。
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a4" id="faq-q4">
+              <span class="faq-q-text">課前需要先購買付費方案，或自己申請 API Key 嗎？</span>
+              <span class="faq-mark" aria-hidden="true"></span>
+            </button>
+            <div class="faq-answer-panel" id="faq-a4" role="region" aria-labelledby="faq-q4">
+              <div class="faq-answer-overflow">
+                <p class="faq-answer-copy">
+                  不需要額外付費。報名確認信會附上免費入門額度的設定步驟，足以完成三小時課堂練習；若你平常已有慣用訂閱或工具，也可以直接在現場沿用。
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a5" id="faq-q5">
+              <span class="faq-q-text">讓 AI 在終端機執行指令，會不會不小心弄壞重要檔案？</span>
+              <span class="faq-mark" aria-hidden="true"></span>
+            </button>
+            <div class="faq-answer-panel" id="faq-a5" role="region" aria-labelledby="faq-q5">
+              <div class="faq-answer-overflow">
+                <p class="faq-answer-copy">
+                  所有練習都在獨立的沙盒資料夾進行，並開啟寫入前人工確認模式。第三階段也會教你用 Git 分支保護主線，任何變更都能隨時復原。
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-a6" id="faq-q6">
+              <span class="faq-q-text">上完課後會提供範例專案和指令小抄嗎？</span>
+              <span class="faq-mark" aria-hidden="true"></span>
+            </button>
+            <div class="faq-answer-panel" id="faq-a6" role="region" aria-labelledby="faq-q6">
+              <div class="faq-answer-overflow">
+                <p class="faq-answer-copy">
+                  會的。課後你會帶走完整的練習專案、一份可直接套用的 PROJECT.md 規則範本，以及三個階段的常用指令對照表。
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         CLOSING BAND & ENVIRONMENT CHECK
+         ======================================================================= -->
+    <section id="register" class="closing-band" aria-labelledby="closing-title">
+      <div class="container closing-layout">
+        <div>
+          <h2 id="closing-title" class="closing-heading">帶上筆電，用三個小時跨出第一步</h2>
+          <p class="closing-copy">
+            小班同步實作，確保每位學員在安裝工具與除錯時都有即時協助。報名前可以先在自己的終端機貼上下方指令確認基礎環境。
+          </p>
+          <div class="prep-inline">
+            <code class="prep-code-pill" id="check-command">git --version &amp;&amp; node -v</code>
+            <button type="button" class="prep-copy-btn" id="copy-check-btn">複製檢查指令</button>
+          </div>
+        </div>
+
+        <div class="closing-action-box">
+          <h3>報名工作坊</h3>
+          <p>完成報名後，系統會寄出五分鐘即可確認完畢的行前安裝指南與練習範例連結。</p>
+          <button type="button" class="register-action-btn" id="register-btn">報名工作坊</button>
+          <p class="action-feedback" id="action-feedback" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <span>終端機 AI 開發入門工作坊</span>
+      <span>三個階段實作課程介紹</span>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      const studioMain = document.getElementById('studio-main');
+      const studioTabs = document.querySelectorAll('.studio-tab');
+      const treeItems = document.querySelectorAll('#folder-tree li');
+
+      let activeScene = 'scan';
+      let approvalState = 'pending';
+
+      function highlightFiles(keys) {
+        treeItems.forEach((li) => {
+          li.classList.toggle('is-focus', keys.includes(li.dataset.file));
+        });
+      }
+
+      function renderStudio() {
+        if (!studioMain) return;
+
+        if (activeScene === 'scan') {
+          highlightFiles(['root', 'pkg', 'cart', 'test']);
+          studioMain.innerHTML = `
+            <div class="term-flow">
+              <div class="term-cmd-row"><span class="term-sigil">$</span>ai "先不要修改檔案，盤點目前資料夾有哪些主要檔案"</div>
+              <div class="term-status-note">正在讀取目錄結構（唯讀模式）...</div>
+              <div class="term-result-box">
+                <div>找到 3 個核心檔案：</div>
+                <div>• package.json — 設定檔與測試指令 npm test</div>
+                <div>• src/cart.js — 購物車金額計算（尚未處理折扣碼）</div>
+                <div>• tests/cart.test.js — 目前共有 4 項單元測試</div>
+              </div>
+            </div>
+            <div class="studio-footer-bar">
+              <span class="studio-state-text">狀態：<strong>唯讀探索完成，沒有更動任何檔案</strong></span>
+            </div>
+          `;
+          return;
+        }
+
+        if (activeScene === 'edit') {
+          highlightFiles(['rules', 'cart']);
+          let boxHtml = '';
+          let barHtml = '';
+
+          if (approvalState === 'pending') {
+            boxHtml = `
+              <div class="term-result-box is-pending">
+                <div>準備依照 PROJECT.md 修改 src/cart.js（請確認是否套用）：</div>
+                <div class="diff-minus">- return total;</div>
+                <div class="diff-plus">+ const finalTotal = Math.max(0, total - discount);</div>
+                <div class="diff-plus">+ return finalTotal;</div>
+              </div>
+            `;
+            barHtml = `
+              <div class="studio-footer-bar">
+                <span class="studio-state-text">等待你的決定：<strong>是否允許寫入 src/cart.js？</strong></span>
+                <div class="studio-action-btns">
+                  <button type="button" class="btn-allow" id="allow-write-btn">允許寫入</button>
+                  <button type="button" class="btn-cancel" id="cancel-write-btn">取消修改</button>
+                </div>
+              </div>
+            `;
+          } else if (approvalState === 'approved') {
+            boxHtml = `
+              <div class="term-result-box">
+                <div>已將變更寫入 src/cart.js（+2 行，-1 行）。</div>
+                <div class="term-status-note">提示：隨時可以用 git diff 再次檢查或復原。</div>
+              </div>
+            `;
+            barHtml = `
+              <div class="studio-footer-bar">
+                <span class="studio-state-text">狀態：<strong>已依你的確認完成寫入</strong></span>
+                <div class="studio-action-btns">
+                  <button type="button" class="btn-cancel" id="reset-demo-btn">重設示範</button>
+                </div>
+              </div>
+            `;
+          } else {
+            boxHtml = `
+              <div class="term-result-box">
+                <div>已取消本次修改，src/cart.js 維持原本內容。</div>
+                <div class="term-status-note">你可以調整條件後再請 AI 重新提案。</div>
+              </div>
+            `;
+            barHtml = `
+              <div class="studio-footer-bar">
+                <span class="studio-state-text">狀態：<strong>已中止寫入，檔案完全未更動</strong></span>
+                <div class="studio-action-btns">
+                  <button type="button" class="btn-allow" id="reset-demo-btn">再試一次</button>
+                </div>
+              </div>
+            `;
+          }
+
+          studioMain.innerHTML = `
+            <div class="term-flow">
+              <div class="term-cmd-row"><span class="term-sigil">$</span>ai "幫 src/cart.js 加上折扣金額計算，避免出現負數"</div>
+              ${boxHtml}
+            </div>
+            ${barHtml}
+          `;
+
+          const allowBtn = document.getElementById('allow-write-btn');
+          const cancelBtn = document.getElementById('cancel-write-btn');
+          const resetBtn = document.getElementById('reset-demo-btn');
+
+          if (allowBtn) {
+            allowBtn.addEventListener('click', () => {
+              approvalState = 'approved';
+              renderStudio();
+            });
+          }
+          if (cancelBtn) {
+            cancelBtn.addEventListener('click', () => {
+              approvalState = 'rejected';
+              renderStudio();
+            });
+          }
+          if (resetBtn) {
+            resetBtn.addEventListener('click', () => {
+              approvalState = 'pending';
+              renderStudio();
+            });
+          }
+          return;
+        }
+
+        if (activeScene === 'test') {
+          highlightFiles(['test', 'cart']);
+          studioMain.innerHTML = `
+            <div class="term-flow">
+              <div class="term-cmd-row"><span class="term-sigil">$</span>npm test</div>
+              <div class="term-status-note">正在執行 tests/cart.test.js ...</div>
+              <div class="term-result-box">
+                <div class="diff-plus">✓ 正常計算商品總價 (12ms)</div>
+                <div class="diff-plus">✓ 套用折扣後不會小於 0 (8ms)</div>
+                <div class="diff-plus">✓ 4 項測試全部通過</div>
+              </div>
+            </div>
+            <div class="studio-footer-bar">
+              <span class="studio-state-text">狀態：<strong>驗證通過，可以放心提交這次進度</strong></span>
+            </div>
+          `;
+        }
+      }
+
+      studioTabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          studioTabs.forEach((t) => t.setAttribute('aria-selected', 'false'));
+          tab.setAttribute('aria-selected', 'true');
+          activeScene = tab.dataset.scene;
+          approvalState = 'pending';
+          renderStudio();
+        });
+      });
+
+      renderStudio();
+
+      // FAQ disclosure toggle
+      const faqItems = document.querySelectorAll('.faq-item');
+      faqItems.forEach((item) => {
+        const btn = item.querySelector('.faq-trigger');
+        if (!btn) return;
+        btn.addEventListener('click', () => {
+          const isOpen = item.classList.contains('is-open');
+          faqItems.forEach((other) => {
+            other.classList.remove('is-open');
+            const otherBtn = other.querySelector('.faq-trigger');
+            if (otherBtn) otherBtn.setAttribute('aria-expanded', 'false');
+          });
+          if (!isOpen) {
+            item.classList.add('is-open');
+            btn.setAttribute('aria-expanded', 'true');
+          }
+        });
+      });
+
+      // Copy & Registration actions
+      const copyBtn = document.getElementById('copy-check-btn');
+      const checkCmd = document.getElementById('check-command');
+      const registerBtn = document.getElementById('register-btn');
+      const feedback = document.getElementById('action-feedback');
+
+      if (copyBtn && checkCmd) {
+        copyBtn.addEventListener('click', async () => {
+          const cmdText = checkCmd.textContent.trim();
+          try {
+            await navigator.clipboard.writeText(cmdText);
+            copyBtn.textContent = '已複製檢查指令';
+            setTimeout(() => {
+              copyBtn.textContent = '複製檢查指令';
+            }, 2200);
+          } catch {
+            if (feedback) {
+              feedback.textContent = `瀏覽器未開放剪貼簿權限，請手動選取複製：${cmdText}`;
+            }
+          }
+        });
+      }
+
+      if (registerBtn && feedback) {
+        registerBtn.addEventListener('click', () => {
+          registerBtn.textContent = '已開啟報名資訊';
+          feedback.textContent = '此為單檔靜態介紹頁，可在此按鈕連結實際報名表單網址。';
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
