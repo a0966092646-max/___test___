@@ -27,7 +27,8 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-DEFAULT_DATASET_PATH = Path(__file__).resolve().parent / "特徵工程X3_建模資料.csv"
+DEFAULT_DATASET_PATH = Path(__file__).resolve().parent / "英鎊期貨_訓練集.csv"
+TEST_DATASET_PATH = DEFAULT_DATASET_PATH.with_name("英鎊期貨_測試集.csv")
 
 DATE_COL = "日期"
 QUALITY_COL = "資料品質等級"
@@ -144,15 +145,21 @@ class TrainingResult:
 
 
 def load_modeling_data(path: Path | str = DEFAULT_DATASET_PATH) -> pd.DataFrame:
-    """載入 CSV 資料並依日期升冪排序。"""
-    df = pd.read_csv(path, encoding="utf-8-sig")
-    if DATE_COL in df.columns:
-        parsed_dates = pd.to_datetime(df[DATE_COL], errors="raise")
-        df = df.assign(_sort_date=parsed_dates).sort_values("_sort_date").drop(
-            columns=["_sort_date"]
-        )
-        df[DATE_COL] = parsed_dates.loc[df.index].dt.strftime("%Y-%m-%d")
-    return df.reset_index(drop=True)
+    """合併訓練集與測試集，轉成工作台的欄位格式。"""
+    parts = []
+    for file, split in ((path, DEV_SPLIT_VALUE), (TEST_DATASET_PATH, TEST_SPLIT_VALUE)):
+        part = pd.read_csv(file, encoding="utf-8-sig")
+        part = part.drop(columns="驗證折", errors="ignore")
+        parts.append(part.rename(columns={"y_next_range": TARGET_COL_DEFAULT})
+                         .assign(**{SPLIT_COL: split}))
+    df = pd.concat(parts, ignore_index=True)
+    df[DATE_COL] = pd.to_datetime(df[DATE_COL], errors="raise").dt.strftime("%Y-%m-%d")
+    ref = pd.read_csv(Path(path).with_name("特徵工程X3_建模資料.csv"), encoding="utf-8-sig")
+    ref[DATE_COL] = pd.to_datetime(ref[DATE_COL]).dt.strftime("%Y-%m-%d")
+    df = df.merge(ref[[DATE_COL, BASELINE_COL]], on=DATE_COL, how="left", validate="one_to_one")
+    df.attrs["last_dev_label_date"] = "2019-12-31"
+    df[QUALITY_COL] = "未提供"
+    return df
 
 
 def get_numeric_target_candidates(df: pd.DataFrame) -> list[str]:
@@ -460,11 +467,18 @@ def _run_time_series_cv(
     y_train: pd.Series,
     model_cfg: ModelConfig,
     cv_folds: int,
+    feature_dates: pd.Series | None = None,
+    label_dates: pd.Series | None = None,
 ) -> pd.DataFrame:
     """在時間序列訓練集上執行 TimeSeriesSplit 交叉驗證並回傳各折指標。"""
     tscv = TimeSeriesSplit(n_splits=cv_folds)
     fold_rows: list[dict[str, Any]] = []
     for fold_idx, (tr_idx, val_idx) in enumerate(tscv.split(x_train), start=1):
+        if label_dates is not None and feature_dates is not None:
+            known = label_dates.iloc[tr_idx] < feature_dates.iloc[val_idx[0]]
+            tr_idx = tr_idx[known.to_numpy()]
+            if not len(tr_idx):
+                raise ValueError("隔離跨期標籤後，交叉驗證的訓練樣本不足。")
         pipe = build_pipeline(model_cfg)
         pipe.fit(x_train.iloc[tr_idx], y_train.iloc[tr_idx])
         val_pred = np.asarray(pipe.predict(x_train.iloc[val_idx]), dtype=float)
@@ -499,11 +513,31 @@ def train_and_evaluate(
     if model_cfg.target_col not in df.columns:
         raise ValueError(f"資料集中找不到目標欄位：{model_cfg.target_col}")
 
-    filtered_df = apply_data_filters(df, filter_cfg)
-    filtered_df = filtered_df.dropna(subset=[model_cfg.target_col, *feature_cols]).reset_index(
-        drop=True
-    )
-    train_df, test_df, train_label, test_label = split_train_test(filtered_df, split_cfg)
+    # 先在完整交易日序列對齊目標，再套用建議建模、品質及缺值條件。
+    label_date_col = "_target_available_date"
+    if model_cfg.target_col == TARGET_COL_DEFAULT:
+        dates = pd.to_datetime(df[DATE_COL], errors="raise")
+        if dates.isna().any() or dates.duplicated().any():
+            raise ValueError("次日振幅模型需要每個交易日恰有一列，且日期不可空白。")
+        df = df.loc[dates.sort_values().index].reset_index(drop=True)
+        dates = pd.to_datetime(df[DATE_COL])
+        label_dates = dates.shift(-1)
+        known = df.attrs.get("last_dev_label_date")
+        if known and SPLIT_COL in df.columns:
+            last_dev = df.index[df[SPLIT_COL] == DEV_SPLIT_VALUE][-1]
+            label_dates.loc[last_dev] = pd.Timestamp(known)
+        df = df.assign(**{label_date_col: label_dates})
+    train_df, test_df, train_label, test_label = split_train_test(df, split_cfg)
+    if model_cfg.target_col == TARGET_COL_DEFAULT:
+        # 內建開發期截至 2019 年底；自訂日期為測試期起日。
+        boundary = pd.Timestamp(
+            "2020-01-01" if split_cfg.mode == "dataset_col" else split_cfg.custom_split_date
+        )
+        train_df = train_df.loc[train_df[label_date_col] < boundary]
+
+    required_cols = [model_cfg.target_col, *feature_cols]
+    train_df = apply_data_filters(train_df, filter_cfg).dropna(subset=required_cols).reset_index(drop=True)
+    test_df = apply_data_filters(test_df, filter_cfg).dropna(subset=required_cols).reset_index(drop=True)
 
     min_required = max(10, split_cfg.cv_folds + 5)
     if len(train_df) < min_required:
@@ -518,7 +552,11 @@ def train_and_evaluate(
     x_test = test_df[feature_cols]
     y_test = pd.to_numeric(test_df[model_cfg.target_col], errors="raise")
 
-    cv_df = _run_time_series_cv(x_train, y_train, model_cfg, split_cfg.cv_folds)
+    cv_df = _run_time_series_cv(
+        x_train, y_train, model_cfg, split_cfg.cv_folds,
+        feature_dates=pd.to_datetime(train_df[DATE_COL]) if model_cfg.target_col == TARGET_COL_DEFAULT else None,
+        label_dates=train_df[label_date_col] if model_cfg.target_col == TARGET_COL_DEFAULT else None,
+    )
 
     final_pipe = build_pipeline(model_cfg)
     final_pipe.fit(x_train, y_train)
