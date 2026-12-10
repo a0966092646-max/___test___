@@ -7,7 +7,7 @@ TimeSeriesSplit 交叉驗證、Scikit-Learn 迴歸訓練與基準公式比較功
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 import math
 from pathlib import Path
 from time import perf_counter
@@ -604,7 +604,7 @@ def train_and_evaluate(
 
     return TrainingResult(
         run_id=run_id,
-        timestamp=datetime.now().strftime("%H:%M:%S"),
+        timestamp=datetime.now(timezone(timedelta(hours=8))).strftime("%H:%M:%S"),
         model_name=model_cfg.model_name,
         target_col=model_cfg.target_col,
         feature_cols=feature_cols,
