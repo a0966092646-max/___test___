@@ -1,7 +1,7 @@
 """時間序列振幅預測機器學習管線模組。
 
-提供 CSV 資料載入、資料總覽統計、品質篩選、時間切分、
-TimeSeriesSplit 交叉驗證、Scikit-Learn 迴歸訓練與基準公式比較功能。
+提供雙來源 CSV（訓練集／測試集）載入與基準公式合併、資料總覽統計、
+時間切分、TimeSeriesSplit 交叉驗證、Scikit-Learn 迴歸訓練與基準公式比較功能。
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 import math
 from pathlib import Path
 from time import perf_counter
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -27,13 +27,14 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-DEFAULT_DATASET_PATH = Path(__file__).resolve().parent / "英鎊期貨_訓練集.csv"
-TEST_DATASET_PATH = DEFAULT_DATASET_PATH.with_name("英鎊期貨_測試集.csv")
+TRAIN_DATASET_PATH = Path(__file__).resolve().parent / "英鎊期貨_訓練集.csv"
+DEFAULT_DATASET_PATH = TRAIN_DATASET_PATH
+TEST_DATASET_PATH = TRAIN_DATASET_PATH.with_name("英鎊期貨_測試集.csv")
+BASELINE_REF_PATH = TRAIN_DATASET_PATH.with_name("特徵工程X3_建模資料.csv")
+LAST_DEV_LABEL_DATE = "2019-12-31"
 
 DATE_COL = "日期"
-QUALITY_COL = "資料品質等級"
 SPLIT_COL = "資料集"
-RECOMMENDED_COL = "建議建模"
 TARGET_COL_DEFAULT = "Y_次日振幅(點)"
 BASELINE_COL = "預測Y（公式）"
 
@@ -45,9 +46,6 @@ FEATURE_CANDIDATES: tuple[str, ...] = (
 
 DEV_SPLIT_VALUE = "開發期(≤2019)"
 TEST_SPLIT_VALUE = "保留測試期(≥2020)"
-QUALITY_A = "A-正常"
-QUALITY_B = "B-疑似異常(待確認)"
-QUALITY_C = "C-低流動性(慎用)"
 
 SUPPORTED_MODELS: tuple[str, ...] = (
     "Random Forest",
@@ -57,11 +55,17 @@ SUPPORTED_MODELS: tuple[str, ...] = (
     "Linear Regression",
 )
 
-QUALITY_ADVICE: dict[str, str] = {
-    QUALITY_A: "納入",
-    QUALITY_B: "待確認",
-    QUALITY_C: "慎用",
-}
+
+class SourceFileInfo(TypedDict):
+    """單一來源 CSV 檔案的名稱、用途、維度與期間資訊。"""
+
+    檔名: str
+    用途: str
+    資料集: str
+    原始列數: int
+    原始欄數: int
+    期間: str
+    備註: str
 
 
 @dataclass(frozen=True)
@@ -73,21 +77,12 @@ class DatasetOverview:
     date_min: str
     date_max: str
     missing_col_count: int
+    source_files: pd.DataFrame
     split_summary: pd.DataFrame
-    quality_summary: pd.DataFrame
     column_roles: pd.DataFrame
     correlation_summary: pd.DataFrame
     target_stats: dict[str, float]
-    baseline_mae_recommended: float | None
-
-
-@dataclass(frozen=True)
-class FilterConfig:
-    """封裝資料品質與建議建模篩選條件。"""
-
-    only_recommended: bool = True
-    exclude_low_liquidity: bool = False
-    exclude_anomaly: bool = False
+    baseline_mae: float | None
 
 
 @dataclass(frozen=True)
@@ -144,27 +139,85 @@ class TrainingResult:
     pipeline: Pipeline
 
 
-def load_modeling_data(path: Path | str = DEFAULT_DATASET_PATH) -> pd.DataFrame:
-    """合併訓練集與測試集，轉成工作台的欄位格式。"""
-    parts = []
-    for file, split in ((path, DEV_SPLIT_VALUE), (TEST_DATASET_PATH, TEST_SPLIT_VALUE)):
+def get_source_files_summary(
+    train_path: Path | str = TRAIN_DATASET_PATH,
+    test_path: Path | str = TEST_DATASET_PATH,
+) -> list[SourceFileInfo]:
+    """讀取訓練集與測試集兩份來源 CSV 的檔名、原始維度與日期區間。"""
+    specs = (
+        (Path(train_path), "訓練集", DEV_SPLIT_VALUE, "略過「驗證折」欄位"),
+        (Path(test_path), "測試集", TEST_SPLIT_VALUE, "保留測試期"),
+    )
+    summaries: list[SourceFileInfo] = []
+    for file_path, role, split_label, note in specs:
+        raw_df = pd.read_csv(file_path, encoding="utf-8-sig")
+        dates = pd.to_datetime(raw_df[DATE_COL], errors="coerce").dropna()
+        date_range = (
+            f"{dates.min().strftime('%Y-%m-%d')} ~ {dates.max().strftime('%Y-%m-%d')}"
+            if not dates.empty
+            else "—"
+        )
+        summaries.append(
+            {
+                "檔名": file_path.name,
+                "用途": role,
+                "資料集": split_label,
+                "原始列數": int(raw_df.shape[0]),
+                "原始欄數": int(raw_df.shape[1]),
+                "期間": date_range,
+                "備註": note,
+            }
+        )
+    return summaries
+
+
+def load_modeling_data(
+    path: Path | str = TRAIN_DATASET_PATH,
+    test_path: Path | str = TEST_DATASET_PATH,
+    ref_path: Path | str | None = BASELINE_REF_PATH,
+) -> pd.DataFrame:
+    """合併訓練集與測試集 CSV，並依日期對齊合併公式基準欄位。"""
+    train_file = Path(path)
+    test_file = Path(test_path)
+    resolved_ref = (
+        Path(ref_path)
+        if ref_path is not None
+        else train_file.with_name(BASELINE_REF_PATH.name)
+    )
+
+    parts: list[pd.DataFrame] = []
+    for file, split in ((train_file, DEV_SPLIT_VALUE), (test_file, TEST_SPLIT_VALUE)):
         part = pd.read_csv(file, encoding="utf-8-sig")
         part = part.drop(columns="驗證折", errors="ignore")
-        parts.append(part.rename(columns={"y_next_range": TARGET_COL_DEFAULT})
-                         .assign(**{SPLIT_COL: split}))
+        parts.append(
+            part.rename(columns={"y_next_range": TARGET_COL_DEFAULT}).assign(
+                **{SPLIT_COL: split}
+            )
+        )
     df = pd.concat(parts, ignore_index=True)
+    parsed_dates = pd.to_datetime(df[DATE_COL], errors="raise")
+    df = df.assign(_sort_date=parsed_dates).sort_values("_sort_date").drop(
+        columns=["_sort_date"]
+    )
     df[DATE_COL] = pd.to_datetime(df[DATE_COL], errors="raise").dt.strftime("%Y-%m-%d")
-    ref = pd.read_csv(Path(path).with_name("特徵工程X3_建模資料.csv"), encoding="utf-8-sig")
-    ref[DATE_COL] = pd.to_datetime(ref[DATE_COL]).dt.strftime("%Y-%m-%d")
-    df = df.merge(ref[[DATE_COL, BASELINE_COL]], on=DATE_COL, how="left", validate="one_to_one")
-    df.attrs["last_dev_label_date"] = "2019-12-31"
-    df[QUALITY_COL] = "未提供"
+
+    if resolved_ref.exists():
+        ref = pd.read_csv(resolved_ref, encoding="utf-8-sig")
+        ref[DATE_COL] = pd.to_datetime(ref[DATE_COL]).dt.strftime("%Y-%m-%d")
+        df = df.merge(
+            ref[[DATE_COL, BASELINE_COL]],
+            on=DATE_COL,
+            how="left",
+            validate="one_to_one",
+        )
+    df = df.reset_index(drop=True)
+    df.attrs["last_dev_label_date"] = LAST_DEV_LABEL_DATE
     return df
 
 
 def get_numeric_target_candidates(df: pd.DataFrame) -> list[str]:
     """回傳可作為目標 Y 的數值型欄位名稱，預設將 Y_次日振幅(點) 排在首位。"""
-    excluded = {RECOMMENDED_COL, BASELINE_COL}
+    excluded = {BASELINE_COL}
     numeric_cols = [
         str(col)
         for col in df.select_dtypes(include=[np.number]).columns
@@ -182,35 +235,18 @@ def get_feature_candidates(df: pd.DataFrame, target_col: str) -> list[str]:
     extra = [
         str(col)
         for col in df.select_dtypes(include=[np.number]).columns
-        if col not in set(base)
-        and col not in {target_col, RECOMMENDED_COL, BASELINE_COL}
+        if col not in set(base) and col not in {target_col, BASELINE_COL}
     ]
     return base + extra
 
 
-def compute_filter_counts(df: pd.DataFrame) -> dict[str, int]:
-    """計算各項資料篩選條件對應的筆數。"""
-    return {
-        "recommended_1": int((df[RECOMMENDED_COL] == 1).sum())
-        if RECOMMENDED_COL in df.columns
-        else len(df),
-        "low_liquidity": int((df[QUALITY_COL] == QUALITY_C).sum())
-        if QUALITY_COL in df.columns
-        else 0,
-        "anomaly": int((df[QUALITY_COL] == QUALITY_B).sum())
-        if QUALITY_COL in df.columns
-        else 0,
-    }
-
-
-def compute_baseline_mae_recommended(
+def compute_baseline_mae(
     df: pd.DataFrame, target_col: str = TARGET_COL_DEFAULT
 ) -> float | None:
-    """計算建議建模=1 資料列中，預測Y（公式）相對於目標 Y 的 MAE。"""
+    """計算全體有效資料列中，預測Y（公式）相對於目標 Y 的 MAE。"""
     if BASELINE_COL not in df.columns or target_col not in df.columns:
         return None
-    sub = df[df[RECOMMENDED_COL] == 1] if RECOMMENDED_COL in df.columns else df
-    sub = sub.dropna(subset=[target_col, BASELINE_COL])
+    sub = df.dropna(subset=[target_col, BASELINE_COL])
     if sub.empty:
         return None
     return float(
@@ -231,13 +267,28 @@ def _format_dtype_label(series: pd.Series) -> str:
 
 
 def compute_dataset_overview(
-    df: pd.DataFrame, target_col: str = TARGET_COL_DEFAULT
+    df: pd.DataFrame,
+    target_col: str = TARGET_COL_DEFAULT,
+    source_summaries: list[SourceFileInfo] | None = None,
 ) -> DatasetOverview:
-    """計算第 1 頁「資料總覽」所需的指標、切分統計、品質等級與相關係數。"""
+    """計算第 1 頁「資料總覽」所需的指標、來源切分統計、欄位角色與相關係數。"""
     row_count, col_count = df.shape
     date_min = str(df[DATE_COL].min()) if DATE_COL in df.columns and row_count else "—"
     date_max = str(df[DATE_COL].max()) if DATE_COL in df.columns and row_count else "—"
     missing_col_count = int((df.isna().sum() > 0).sum())
+
+    if source_summaries is None:
+        source_summaries = (
+            get_source_files_summary()
+            if TRAIN_DATASET_PATH.exists() and TEST_DATASET_PATH.exists()
+            else []
+        )
+    source_files = pd.DataFrame(source_summaries)
+    split_to_file = {
+        str(item["資料集"]): str(item["檔名"])
+        for item in source_summaries
+        if "資料集" in item and "檔名" in item
+    }
 
     split_rows: list[dict[str, Any]] = []
     if SPLIT_COL in df.columns:
@@ -247,72 +298,52 @@ def compute_dataset_overview(
         for split_name in seen + others:
             sub = df[df[SPLIT_COL].astype(str) == split_name]
             period = f"{sub[DATE_COL].min()} ~ {sub[DATE_COL].max()}"
-            rec_count = (
-                int((sub[RECOMMENDED_COL] == 1).sum())
-                if RECOMMENDED_COL in sub.columns
-                else len(sub)
-            )
             split_rows.append(
                 {
                     "資料集": split_name,
+                    "來源檔案": split_to_file.get(split_name, "—"),
                     "期間": period,
                     "筆數": int(len(sub)),
-                    "建議建模=1": rec_count,
                     "占比": round(len(sub) / row_count * 100.0, 1) if row_count else 0.0,
                 }
             )
     split_summary = pd.DataFrame(split_rows)
 
-    quality_rows: list[dict[str, Any]] = []
-    if QUALITY_COL in df.columns:
-        counts = df[QUALITY_COL].value_counts()
-        ordered_levels = [QUALITY_A, QUALITY_B, QUALITY_C]
-        for level in ordered_levels + [
-            str(k) for k in counts.index if k not in ordered_levels
-        ]:
-            if level in counts.index:
-                quality_rows.append(
-                    {
-                        "等級": level,
-                        "筆數": int(counts[level]),
-                        "建議處理": QUALITY_ADVICE.get(level, "檢視"),
-                    }
-                )
-    quality_summary = pd.DataFrame(quality_rows)
-
-    role_rows = [
+    present_features = [c for c in FEATURE_CANDIDATES if c in df.columns]
+    role_rows: list[dict[str, str]] = [
         {
             "欄位": DATE_COL,
             "型別": _format_dtype_label(df[DATE_COL]) if DATE_COL in df.columns else "str",
             "角色": "時間索引",
         },
         {
-            "欄位": f"{QUALITY_COL} / {SPLIT_COL} / {RECOMMENDED_COL}",
-            "型別": "str / str / int",
-            "角色": "篩選與切分",
+            "欄位": SPLIT_COL,
+            "型別": _format_dtype_label(df[SPLIT_COL]) if SPLIT_COL in df.columns else "str",
+            "角色": "訓練／測試切分",
         },
         {
-            "欄位": "、".join(FEATURE_CANDIDATES),
-            "型別": " / ".join(
-                _format_dtype_label(df[c]) for c in FEATURE_CANDIDATES if c in df.columns
-            ),
+            "欄位": "、".join(present_features or FEATURE_CANDIDATES),
+            "型別": " / ".join(_format_dtype_label(df[c]) for c in present_features)
+            if present_features
+            else "float / int / int",
             "角色": "特徵",
         },
         {
             "欄位": target_col,
             "型別": _format_dtype_label(df[target_col])
             if target_col in df.columns
-            else "int",
+            else "float",
             "角色": "目標 Y",
         },
-        {
-            "欄位": BASELINE_COL,
-            "型別": _format_dtype_label(df[BASELINE_COL])
-            if BASELINE_COL in df.columns
-            else "float",
-            "角色": "基準比較",
-        },
     ]
+    if BASELINE_COL in df.columns:
+        role_rows.append(
+            {
+                "欄位": BASELINE_COL,
+                "型別": _format_dtype_label(df[BASELINE_COL]),
+                "角色": "基準比較",
+            }
+        )
     column_roles = pd.DataFrame(role_rows)
 
     corr_cols = [c for c in [BASELINE_COL, *FEATURE_CANDIDATES] if c in df.columns]
@@ -344,25 +375,13 @@ def compute_dataset_overview(
         date_min=date_min,
         date_max=date_max,
         missing_col_count=missing_col_count,
+        source_files=source_files,
         split_summary=split_summary,
-        quality_summary=quality_summary,
         column_roles=column_roles,
         correlation_summary=correlation_summary,
         target_stats=target_stats,
-        baseline_mae_recommended=compute_baseline_mae_recommended(df, target_col),
+        baseline_mae=compute_baseline_mae(df, target_col),
     )
-
-
-def apply_data_filters(df: pd.DataFrame, filter_cfg: FilterConfig) -> pd.DataFrame:
-    """依使用者設定篩選建議建模與資料品質等級。"""
-    mask = pd.Series(True, index=df.index)
-    if filter_cfg.only_recommended and RECOMMENDED_COL in df.columns:
-        mask &= df[RECOMMENDED_COL] == 1
-    if filter_cfg.exclude_low_liquidity and QUALITY_COL in df.columns:
-        mask &= df[QUALITY_COL] != QUALITY_C
-    if filter_cfg.exclude_anomaly and QUALITY_COL in df.columns:
-        mask &= df[QUALITY_COL] != QUALITY_B
-    return df.loc[mask].reset_index(drop=True)
 
 
 def split_train_test(
@@ -498,12 +517,11 @@ def _run_time_series_cv(
 
 def train_and_evaluate(
     df: pd.DataFrame,
-    filter_cfg: FilterConfig,
     split_cfg: SplitConfig,
     model_cfg: ModelConfig,
     run_id: int = 1,
 ) -> TrainingResult:
-    """執行篩選、切分、時間序列交叉驗證、模型訓練與保留測試期評估。"""
+    """執行切分、時間序列交叉驗證、模型訓練與保留測試期評估。"""
     start_ts = perf_counter()
     feature_cols = list(model_cfg.feature_cols)
     if not feature_cols:
@@ -513,7 +531,7 @@ def train_and_evaluate(
     if model_cfg.target_col not in df.columns:
         raise ValueError(f"資料集中找不到目標欄位：{model_cfg.target_col}")
 
-    # 先在完整交易日序列對齊目標，再套用建議建模、品質及缺值條件。
+    # 先在完整交易日序列對齊目標，再套用切分與缺值排除。
     label_date_col = "_target_available_date"
     if model_cfg.target_col == TARGET_COL_DEFAULT:
         dates = pd.to_datetime(df[DATE_COL], errors="raise")
@@ -523,9 +541,12 @@ def train_and_evaluate(
         dates = pd.to_datetime(df[DATE_COL])
         label_dates = dates.shift(-1)
         known = df.attrs.get("last_dev_label_date")
+        if known is None and SPLIT_COL in df.columns and DEV_SPLIT_VALUE in set(df[SPLIT_COL]):
+            known = LAST_DEV_LABEL_DATE
         if known and SPLIT_COL in df.columns:
-            last_dev = df.index[df[SPLIT_COL] == DEV_SPLIT_VALUE][-1]
-            label_dates.loc[last_dev] = pd.Timestamp(known)
+            dev_indices = df.index[df[SPLIT_COL] == DEV_SPLIT_VALUE]
+            if len(dev_indices):
+                label_dates.loc[dev_indices[-1]] = pd.Timestamp(known)
         df = df.assign(**{label_date_col: label_dates})
     train_df, test_df, train_label, test_label = split_train_test(df, split_cfg)
     if model_cfg.target_col == TARGET_COL_DEFAULT:
@@ -536,8 +557,8 @@ def train_and_evaluate(
         train_df = train_df.loc[train_df[label_date_col] < boundary]
 
     required_cols = [model_cfg.target_col, *feature_cols]
-    train_df = apply_data_filters(train_df, filter_cfg).dropna(subset=required_cols).reset_index(drop=True)
-    test_df = apply_data_filters(test_df, filter_cfg).dropna(subset=required_cols).reset_index(drop=True)
+    train_df = train_df.dropna(subset=required_cols).reset_index(drop=True)
+    test_df = test_df.dropna(subset=required_cols).reset_index(drop=True)
 
     min_required = max(10, split_cfg.cv_folds + 5)
     if len(train_df) < min_required:
@@ -586,7 +607,6 @@ def train_and_evaluate(
     eval_data: dict[str, Any] = {
         DATE_COL: test_df[DATE_COL] if DATE_COL in test_df.columns else np.arange(len(test_df)),
         SPLIT_COL: test_df[SPLIT_COL] if SPLIT_COL in test_df.columns else test_label,
-        QUALITY_COL: test_df[QUALITY_COL] if QUALITY_COL in test_df.columns else QUALITY_A,
     }
     for col in feature_cols:
         eval_data[col] = test_df[col]

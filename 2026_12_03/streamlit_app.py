@@ -10,11 +10,14 @@ import streamlit as st
 
 from ml_pipeline import (
     DATE_COL,
-    DEFAULT_DATASET_PATH,
     FEATURE_CANDIDATES,
     SUPPORTED_MODELS,
     TARGET_COL_DEFAULT,
+    TEST_DATASET_PATH,
+    TRAIN_DATASET_PATH,
+    SourceFileInfo,
     get_feature_candidates,
+    get_source_files_summary,
     load_modeling_data,
 )
 
@@ -26,9 +29,15 @@ st.set_page_config(
 
 
 @st.cache_data(show_spinner=False)
-def get_dataset(path_str: str) -> pd.DataFrame:
-    """載入並快取建模來源 CSV 資料集。"""
-    return load_modeling_data(Path(path_str))
+def get_dataset(train_path_str: str, test_path_str: str) -> pd.DataFrame:
+    """載入並快取合併後的訓練集與測試集建模資料。"""
+    return load_modeling_data(Path(train_path_str), Path(test_path_str))
+
+
+@st.cache_data(show_spinner=False)
+def get_source_summaries(train_path_str: str, test_path_str: str) -> list[SourceFileInfo]:
+    """載入並快取兩份來源 CSV 的檔案維度與日期區間摘要。"""
+    return get_source_files_summary(Path(train_path_str), Path(test_path_str))
 
 
 def _init_session_state(df: pd.DataFrame) -> None:
@@ -46,10 +55,7 @@ def _init_session_state(df: pd.DataFrame) -> None:
     defaults: dict[str, object] = {
         "target_col": target_default,
         "selected_features": default_features,
-        "only_recommended": True,
-        "exclude_low_liquidity": False,
-        "exclude_anomaly": False,
-        "split_mode": "依資料集欄位：開發期(≤2019) 訓練，保留測試期(≥2020) 測試",
+        "split_mode": "依來源資料集：開發期(≤2019) 訓練，保留測試期(≥2020) 測試",
         "custom_split_date": default_split,
         "cv_folds": 5,
         "model_name": SUPPORTED_MODELS[0],
@@ -72,23 +78,25 @@ def _init_session_state(df: pd.DataFrame) -> None:
             st.session_state[key] = value
 
 
-df = get_dataset(str(DEFAULT_DATASET_PATH))
+df = get_dataset(str(TRAIN_DATASET_PATH), str(TEST_DATASET_PATH))
+source_summaries = get_source_summaries(str(TRAIN_DATASET_PATH), str(TEST_DATASET_PATH))
 _init_session_state(df)
 st.session_state["dataset_df"] = df
+st.session_state["source_summaries"] = source_summaries
 
 pages = [
     st.Page(
         "app_pages/data_overview.py",
         title="1 資料總覽",
         icon=":material/table_chart:",
-        help="檢視資料筆數、時間區間、資料集切分、品質等級、欄位角色與目標相關係數。",
+        help="檢視兩份來源 CSV 維度、時間區間、資料集切分、欄位角色與目標統計。",
         default=True,
     ),
     st.Page(
         "app_pages/model_config.py",
         title="2 特徵與模型設定",
         icon=":material/tune:",
-        help="設定目標與特徵欄位、資料篩選、時間切分與交叉驗證折數，並啟動模型訓練。",
+        help="設定目標與特徵欄位、時間切分與交叉驗證折數，並啟動模型訓練。",
     ),
     st.Page(
         "app_pages/evaluation_results.py",
@@ -104,8 +112,12 @@ with st.sidebar:
     st.markdown("### ML 建模工作台")
     st.space("small")
     with st.container(border=True):
-        st.caption("目前資料")
-        st.markdown(f"**{DEFAULT_DATASET_PATH.name}**")
-        st.caption(f"{df.shape[0]:,} 列 × {df.shape[1]} 欄")
+        st.caption("目前資料來源（2 份 CSV）")
+        for item in source_summaries:
+            st.markdown(f":material/description: **{item['檔名']}**")
+            st.caption(
+                f"{item['用途']} · {item['原始列數']:,} 列 × {item['原始欄數']} 欄"
+            )
+        st.caption(f"合併建模：{df.shape[0]:,} 列 × {df.shape[1]} 欄")
 
 current_page.run()

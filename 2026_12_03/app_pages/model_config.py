@@ -10,12 +10,9 @@ import streamlit as st
 from ml_pipeline import (
     DATE_COL,
     SUPPORTED_MODELS,
-    FilterConfig,
     ModelConfig,
     SplitConfig,
-    apply_data_filters,
     build_experiment_record,
-    compute_filter_counts,
     get_feature_candidates,
     get_numeric_target_candidates,
     split_train_test,
@@ -23,14 +20,16 @@ from ml_pipeline import (
 )
 
 df: pd.DataFrame = st.session_state["dataset_df"]
-filter_counts = compute_filter_counts(df)
+source_summaries: list[dict[str, object]] = list(
+    st.session_state.get("source_summaries", [])
+)
 target_options = get_numeric_target_candidates(df)
 
 date_min = pd.to_datetime(df[DATE_COL]).min().date()
 date_max = pd.to_datetime(df[DATE_COL]).max().date()
 
 st.title("特徵與模型設定")
-st.caption("設定資料篩選、特徵、切分與模型，右側即時顯示本次實驗摘要。")
+st.caption("設定目標與特徵、切分方式與模型超參數，右側即時顯示本次實驗摘要。")
 
 left_col, right_col = st.columns([1.05, 1.0], gap="large")
 
@@ -60,27 +59,9 @@ with left_col:
                 selected_features.append(col)
 
     with st.container(border=True):
-        st.markdown("**資料篩選**")
-        only_recommended = st.checkbox(
-            f"僅使用 建議建模 = 1 ({filter_counts['recommended_1']:,} 筆)",
-            key="only_recommended",
-            persist_state="session",
-        )
-        exclude_low_liquidity = st.checkbox(
-            f"排除 C-低流動性(慎用) ({filter_counts['low_liquidity']:,} 筆)",
-            key="exclude_low_liquidity",
-            persist_state="session",
-        )
-        exclude_anomaly = st.checkbox(
-            f"排除 B-疑似異常(待確認) ({filter_counts['anomaly']:,} 筆)",
-            key="exclude_anomaly",
-            persist_state="session",
-        )
-
-    with st.container(border=True):
         st.markdown("**切分與驗證**")
         split_options = [
-            "依資料集欄位：開發期(≤2019) 訓練，保留測試期(≥2020) 測試",
+            "依來源資料集：開發期(≤2019) 訓練，保留測試期(≥2020) 測試",
             "自訂日期切分點",
         ]
         split_choice = st.radio(
@@ -228,11 +209,6 @@ with right_col:
             )
         )
 
-    filter_cfg = FilterConfig(
-        only_recommended=only_recommended,
-        exclude_low_liquidity=exclude_low_liquidity,
-        exclude_anomaly=exclude_anomaly,
-    )
     split_cfg = SplitConfig(
         mode="custom_date" if is_custom_split else "dataset_col",
         custom_split_date=custom_split_date,
@@ -250,13 +226,15 @@ with right_col:
         random_state=random_state,
     )
 
-    filtered_preview = apply_data_filters(df, filter_cfg)
     train_preview, test_preview, train_label, test_label = split_train_test(
-        filtered_preview, split_cfg
+        df, split_cfg
     )
 
     with st.container(border=True):
         st.markdown("**本次實驗摘要**")
+        if source_summaries:
+            source_names = " / ".join(str(item["檔名"]) for item in source_summaries)
+            st.markdown(f"來源檔案：{source_names}")
         st.markdown(f"目標：{target_col}")
         st.markdown(f"特徵：{len(selected_features)} 個")
         st.markdown(f"訓練資料：{train_label} {len(train_preview):,} 筆")
@@ -285,7 +263,6 @@ with right_col:
                 with st.spinner("正在執行時間序列交叉驗證與模型訓練..."):
                     result = train_and_evaluate(
                         df=df,
-                        filter_cfg=filter_cfg,
                         split_cfg=split_cfg,
                         model_cfg=model_cfg,
                         run_id=next_run_id,

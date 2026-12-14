@@ -11,7 +11,7 @@ from ml_pipeline import (
     DATE_COL,
     TARGET_COL_DEFAULT,
     TrainingResult,
-    compute_baseline_mae_recommended,
+    compute_baseline_mae,
     compute_equal_scale_scatter_config,
 )
 
@@ -25,7 +25,7 @@ def _render_placeholder_box(message: str) -> None:
 df: pd.DataFrame = st.session_state["dataset_df"]
 result: TrainingResult | None = st.session_state.get("latest_result")
 history: list[dict[str, object]] = list(st.session_state.get("experiment_history", []))
-baseline_rec_mae = compute_baseline_mae_recommended(
+baseline_rec_mae = compute_baseline_mae(
     df, target_col=str(st.session_state.get("target_col", TARGET_COL_DEFAULT))
 )
 
@@ -53,7 +53,7 @@ kpi_cols = st.columns(4)
 if result is None:
     with kpi_cols[0]:
         st.metric(
-            "基準 MAE (預測Y公式, 建議建模=1)",
+            "基準 MAE (預測Y公式, 全體)",
             f"{baseline_rec_mae:.2f}" if baseline_rec_mae is not None else "—",
             border=True,
             height="stretch",
@@ -114,7 +114,7 @@ else:
             border=True,
             height="stretch",
         )
-    rec_note = f" ｜ 全體建議建模=1 公式基準 MAE：{baseline_rec_mae:.2f}" if baseline_rec_mae is not None else ""
+    rec_note = f" ｜ 全體公式基準 MAE：{baseline_rec_mae:.2f}" if baseline_rec_mae is not None else ""
     st.caption(
         f"實驗 #{result.run_id}（{result.model_name}）｜ "
         f"{result.cv_folds} 折 TimeSeriesSplit CV 平均 MAE：{result.cv_mae_mean:.2f}、"
