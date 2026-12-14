@@ -1,7 +1,7 @@
 """時間序列振幅預測機器學習管線模組。
 
-提供雙來源 CSV（訓練集／測試集）載入與基準公式合併、資料總覽統計、
-時間切分、TimeSeriesSplit 交叉驗證、Scikit-Learn 迴歸訓練與基準公式比較功能。
+提供雙來源 CSV（訓練集／測試集）載入、資料總覽統計、
+時間切分、TimeSeriesSplit 交叉驗證、Scikit-Learn 迴歸訓練與 MA20 基準比較功能。
 """
 
 from __future__ import annotations
@@ -11,10 +11,11 @@ from datetime import date, datetime, timedelta, timezone
 import math
 from pathlib import Path
 from time import perf_counter
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, Sequence, TypedDict
 
 import numpy as np
 import pandas as pd
+import sklearn
 from sklearn.ensemble import (
     GradientBoostingRegressor,
     HistGradientBoostingRegressor,
@@ -30,13 +31,16 @@ from sklearn.preprocessing import StandardScaler
 TRAIN_DATASET_PATH = Path(__file__).resolve().parent / "英鎊期貨_訓練集.csv"
 DEFAULT_DATASET_PATH = TRAIN_DATASET_PATH
 TEST_DATASET_PATH = TRAIN_DATASET_PATH.with_name("英鎊期貨_測試集.csv")
-BASELINE_REF_PATH = TRAIN_DATASET_PATH.with_name("特徵工程X3_建模資料.csv")
 LAST_DEV_LABEL_DATE = "2019-12-31"
 
 DATE_COL = "日期"
 SPLIT_COL = "資料集"
 TARGET_COL_DEFAULT = "Y_次日振幅(點)"
-BASELINE_COL = "預測Y（公式）"
+BASELINE_SOURCE_COL = "range_ma20"
+BASELINE_COL = "基準預測Y（MA20）"
+BASELINE_PRED_EXPORT_COL = "MA20 基準預測振幅"
+BASELINE_RESIDUAL_EXPORT_COL = "MA20 基準殘差"
+BASELINE_VERSION = "ma20_v1"
 
 FEATURE_CANDIDATES: tuple[str, ...] = (
     "range_ma20",
@@ -53,6 +57,14 @@ SUPPORTED_MODELS: tuple[str, ...] = (
     "HistGradientBoosting",
     "Ridge",
     "Linear Regression",
+)
+
+COMPARISON_MODELS: tuple[str, ...] = (
+    "Linear Regression",
+    "Ridge",
+    "Random Forest",
+    "Gradient Boosting",
+    "HistGradientBoosting",
 )
 
 
@@ -83,6 +95,7 @@ class DatasetOverview:
     correlation_summary: pd.DataFrame
     target_stats: dict[str, float]
     baseline_mae: float | None
+    derived_col_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -137,6 +150,11 @@ class TrainingResult:
     importance_df: pd.DataFrame
     duration_sec: float
     pipeline: Pipeline
+    baseline_version: str = BASELINE_VERSION
+    train_date_range: str = "—"
+    test_date_range: str = "—"
+    hyperparams_summary: str = ""
+    random_state: int = 42
 
 
 def get_source_files_summary(
@@ -174,16 +192,10 @@ def get_source_files_summary(
 def load_modeling_data(
     path: Path | str = TRAIN_DATASET_PATH,
     test_path: Path | str = TEST_DATASET_PATH,
-    ref_path: Path | str | None = BASELINE_REF_PATH,
 ) -> pd.DataFrame:
-    """合併訓練集與測試集 CSV，並依日期對齊合併公式基準欄位。"""
+    """合併訓練集與測試集 CSV，不額外合併舊公式參考檔。"""
     train_file = Path(path)
     test_file = Path(test_path)
-    resolved_ref = (
-        Path(ref_path)
-        if ref_path is not None
-        else train_file.with_name(BASELINE_REF_PATH.name)
-    )
 
     parts: list[pd.DataFrame] = []
     for file, split in ((train_file, DEV_SPLIT_VALUE), (test_file, TEST_SPLIT_VALUE)):
@@ -200,16 +212,6 @@ def load_modeling_data(
         columns=["_sort_date"]
     )
     df[DATE_COL] = pd.to_datetime(df[DATE_COL], errors="raise").dt.strftime("%Y-%m-%d")
-
-    if resolved_ref.exists():
-        ref = pd.read_csv(resolved_ref, encoding="utf-8-sig")
-        ref[DATE_COL] = pd.to_datetime(ref[DATE_COL]).dt.strftime("%Y-%m-%d")
-        df = df.merge(
-            ref[[DATE_COL, BASELINE_COL]],
-            on=DATE_COL,
-            how="left",
-            validate="one_to_one",
-        )
     df = df.reset_index(drop=True)
     df.attrs["last_dev_label_date"] = LAST_DEV_LABEL_DATE
     return df
@@ -243,16 +245,16 @@ def get_feature_candidates(df: pd.DataFrame, target_col: str) -> list[str]:
 def compute_baseline_mae(
     df: pd.DataFrame, target_col: str = TARGET_COL_DEFAULT
 ) -> float | None:
-    """計算全體有效資料列中，預測Y（公式）相對於目標 Y 的 MAE。"""
-    if BASELINE_COL not in df.columns or target_col not in df.columns:
+    """計算全體有效資料列中，MA20 基準（range_ma20）相對於目標 Y 的 MAE。"""
+    if BASELINE_SOURCE_COL not in df.columns or target_col not in df.columns:
         return None
-    sub = df.dropna(subset=[target_col, BASELINE_COL])
+    sub = df.dropna(subset=[target_col, BASELINE_SOURCE_COL])
     if sub.empty:
         return None
     return float(
         mean_absolute_error(
             sub[target_col].to_numpy(dtype=float),
-            sub[BASELINE_COL].to_numpy(dtype=float),
+            sub[BASELINE_SOURCE_COL].to_numpy(dtype=float),
         )
     )
 
@@ -309,7 +311,11 @@ def compute_dataset_overview(
             )
     split_summary = pd.DataFrame(split_rows)
 
-    present_features = [c for c in FEATURE_CANDIDATES if c in df.columns]
+    feature_role_labels = {
+        "range_ma20": "特徵（近20日平均振幅）",
+        "range_pts": "特徵（當日振幅）",
+        "regime_post_2011": "特徵（日期制度旗標）",
+    }
     role_rows: list[dict[str, str]] = [
         {
             "欄位": DATE_COL,
@@ -321,32 +327,37 @@ def compute_dataset_overview(
             "型別": _format_dtype_label(df[SPLIT_COL]) if SPLIT_COL in df.columns else "str",
             "角色": "訓練／測試切分",
         },
-        {
-            "欄位": "、".join(present_features or FEATURE_CANDIDATES),
-            "型別": " / ".join(_format_dtype_label(df[c]) for c in present_features)
-            if present_features
-            else "float / int / int",
-            "角色": "特徵",
-        },
+    ]
+    for feat in FEATURE_CANDIDATES:
+        if feat in df.columns:
+            role_rows.append(
+                {
+                    "欄位": feat,
+                    "型別": _format_dtype_label(df[feat]),
+                    "角色": feature_role_labels.get(feat, "特徵"),
+                }
+            )
+    role_rows.append(
         {
             "欄位": target_col,
             "型別": _format_dtype_label(df[target_col])
             if target_col in df.columns
             else "float",
             "角色": "目標 Y",
-        },
-    ]
-    if BASELINE_COL in df.columns:
+        }
+    )
+    derived_col_count = 1 if BASELINE_SOURCE_COL in df.columns else 0
+    if BASELINE_SOURCE_COL in df.columns:
         role_rows.append(
             {
                 "欄位": BASELINE_COL,
-                "型別": _format_dtype_label(df[BASELINE_COL]),
-                "角色": "基準比較",
+                "型別": _format_dtype_label(df[BASELINE_SOURCE_COL]),
+                "角色": "衍生欄位／基準預測",
             }
         )
     column_roles = pd.DataFrame(role_rows)
 
-    corr_cols = [c for c in [BASELINE_COL, *FEATURE_CANDIDATES] if c in df.columns]
+    corr_cols = [c for c in FEATURE_CANDIDATES if c in df.columns and c != target_col]
     corr_rows: list[dict[str, Any]] = []
     if target_col in df.columns and corr_cols:
         target_series = pd.to_numeric(df[target_col], errors="coerce")
@@ -381,6 +392,7 @@ def compute_dataset_overview(
         correlation_summary=correlation_summary,
         target_stats=target_stats,
         baseline_mae=compute_baseline_mae(df, target_col),
+        derived_col_count=derived_col_count,
     )
 
 
@@ -591,36 +603,56 @@ def train_and_evaluate(
     baseline_test_mae: float | None = None
     baseline_test_rmse: float | None = None
     baseline_test_r2: float | None = None
-    has_baseline = BASELINE_COL in test_df.columns and not test_df[BASELINE_COL].isna().all()
+    has_baseline = (
+        BASELINE_SOURCE_COL in test_df.columns
+        and not test_df[BASELINE_SOURCE_COL].isna().all()
+    )
+    y_base_arr: np.ndarray | None = None
     if has_baseline:
-        y_base = pd.to_numeric(test_df[BASELINE_COL], errors="coerce").to_numpy(dtype=float)
-        valid_mask = ~np.isnan(y_base)
+        y_base_arr = pd.to_numeric(test_df[BASELINE_SOURCE_COL], errors="coerce").to_numpy(
+            dtype=float
+        )
+        valid_mask = np.isfinite(y_base_arr)
         if valid_mask.any():
             baseline_test_mae = float(
-                mean_absolute_error(y_true[valid_mask], y_base[valid_mask])
+                mean_absolute_error(y_true[valid_mask], y_base_arr[valid_mask])
             )
             baseline_test_rmse = float(
-                root_mean_squared_error(y_true[valid_mask], y_base[valid_mask])
+                root_mean_squared_error(y_true[valid_mask], y_base_arr[valid_mask])
             )
-            baseline_test_r2 = float(r2_score(y_true[valid_mask], y_base[valid_mask]))
+            if int(valid_mask.sum()) >= 2:
+                baseline_test_r2 = float(r2_score(y_true[valid_mask], y_base_arr[valid_mask]))
+        else:
+            has_baseline = False
 
+    model_residuals = y_true - y_pred
     eval_data: dict[str, Any] = {
         DATE_COL: test_df[DATE_COL] if DATE_COL in test_df.columns else np.arange(len(test_df)),
         SPLIT_COL: test_df[SPLIT_COL] if SPLIT_COL in test_df.columns else test_label,
     }
     for col in feature_cols:
         eval_data[col] = test_df[col]
-    eval_data["實際值"] = y_true
-    eval_data["預測值"] = np.round(y_pred, 2)
-    eval_data["殘差"] = np.round(y_true - y_pred, 2)
-    if has_baseline:
-        y_base_arr = pd.to_numeric(test_df[BASELINE_COL], errors="coerce").to_numpy(dtype=float)
-        eval_data[BASELINE_COL] = np.round(y_base_arr, 2)
-        eval_data["公式殘差"] = np.round(y_true - y_base_arr, 2)
+    eval_data["實際振幅"] = y_true
+    eval_data["模型預測振幅"] = np.round(y_pred, 6)
+    eval_data["模型殘差"] = np.round(model_residuals, 6)
+    if has_baseline and y_base_arr is not None:
+        base_residuals = y_true - y_base_arr
+        eval_data[BASELINE_PRED_EXPORT_COL] = np.round(y_base_arr, 6)
+        eval_data[BASELINE_RESIDUAL_EXPORT_COL] = np.round(base_residuals, 6)
 
     eval_df = pd.DataFrame(eval_data)
     importance_df = _compute_feature_importance(final_pipe, feature_cols, x_train)
     duration_sec = round(perf_counter() - start_ts, 3)
+    train_date_range = (
+        f"{train_df[DATE_COL].min()} ~ {train_df[DATE_COL].max()}"
+        if DATE_COL in train_df.columns and not train_df.empty
+        else "—"
+    )
+    test_date_range = (
+        f"{test_df[DATE_COL].min()} ~ {test_df[DATE_COL].max()}"
+        if DATE_COL in test_df.columns and not test_df.empty
+        else "—"
+    )
 
     return TrainingResult(
         run_id=run_id,
@@ -647,6 +679,11 @@ def train_and_evaluate(
         importance_df=importance_df,
         duration_sec=duration_sec,
         pipeline=final_pipe,
+        baseline_version=BASELINE_VERSION,
+        train_date_range=train_date_range,
+        test_date_range=test_date_range,
+        hyperparams_summary=format_model_hyperparams(model_cfg),
+        random_state=model_cfg.random_state,
     )
 
 
@@ -747,8 +784,266 @@ def compute_equal_scale_scatter_config(
     }
 
 
+def _is_finite_number(value: float | None) -> bool:
+    """檢查數值是否非 None 且為有限實數。"""
+    return value is not None and math.isfinite(float(value))
+
+
+def compute_baseline_improvement(result: TrainingResult) -> dict[str, float | None]:
+    """以未四捨五入的原始測試期指標計算模型相較於 MA20 基準的改善幅度。"""
+    mae_improve: float | None = None
+    mae_improve_pct: float | None = None
+    rmse_improve: float | None = None
+    r2_improve: float | None = None
+
+    if _is_finite_number(result.baseline_test_mae) and _is_finite_number(result.test_mae):
+        base_mae = float(result.baseline_test_mae)  # type: ignore[arg-type]
+        mae_improve = base_mae - float(result.test_mae)
+        if base_mae != 0.0:
+            mae_improve_pct = (mae_improve / base_mae) * 100.0
+    if _is_finite_number(result.baseline_test_rmse) and _is_finite_number(result.test_rmse):
+        rmse_improve = float(result.baseline_test_rmse) - float(result.test_rmse)  # type: ignore[arg-type]
+    if _is_finite_number(result.baseline_test_r2) and _is_finite_number(result.test_r2):
+        r2_improve = float(result.test_r2) - float(result.baseline_test_r2)  # type: ignore[arg-type]
+
+    return {
+        "mae_improve": mae_improve,
+        "mae_improve_pct": mae_improve_pct,
+        "rmse_improve": rmse_improve,
+        "r2_improve": r2_improve,
+    }
+
+
+def format_model_hyperparams(model_cfg: ModelConfig) -> str:
+    """依模型種類回傳實際套用的超參數與前處理摘要字串。"""
+    name = model_cfg.model_name
+    if name == "Linear Regression":
+        return "StandardScaler + LinearRegression"
+    if name == "Ridge":
+        return f"StandardScaler + alpha={model_cfg.alpha}"
+    if name == "Random Forest":
+        return (
+            f"n_estimators={model_cfg.n_estimators}, "
+            f"max_depth={model_cfg.max_depth}, "
+            f"min_samples_leaf={model_cfg.min_samples_leaf}"
+        )
+    if name == "Gradient Boosting":
+        return (
+            f"n_estimators={model_cfg.n_estimators}, "
+            f"learning_rate={model_cfg.learning_rate}, "
+            f"max_depth={model_cfg.max_depth or 3}, "
+            f"min_samples_leaf={model_cfg.min_samples_leaf}"
+        )
+    if name == "HistGradientBoosting":
+        return (
+            f"max_iter={model_cfg.n_estimators}, "
+            f"learning_rate={model_cfg.learning_rate}, "
+            f"max_depth={model_cfg.max_depth}, "
+            f"min_samples_leaf={model_cfg.min_samples_leaf}"
+        )
+    return ""
+
+
+def build_model_config_for_model(
+    model_name: str,
+    *,
+    target_col: str = TARGET_COL_DEFAULT,
+    feature_cols: tuple[str, ...] = FEATURE_CANDIDATES,
+    rf_n_estimators: int = 300,
+    rf_max_depth: int | None = 8,
+    rf_min_samples_leaf: int = 5,
+    gb_n_estimators: int = 200,
+    gb_learning_rate: float = 0.05,
+    gb_max_depth: int | None = 4,
+    gb_min_samples_leaf: int = 5,
+    ridge_alpha: float = 1.0,
+    random_state: int = 42,
+) -> ModelConfig:
+    """依模型種類組裝各自的獨立超參數設定，避免誤套其他模型的參數。"""
+    if model_name not in SUPPORTED_MODELS:
+        raise ValueError(f"不支援的模型類型：{model_name}")
+    if model_name == "Linear Regression":
+        return ModelConfig(
+            model_name=model_name,
+            target_col=target_col,
+            feature_cols=feature_cols,
+            random_state=random_state,
+        )
+    if model_name == "Ridge":
+        return ModelConfig(
+            model_name=model_name,
+            target_col=target_col,
+            feature_cols=feature_cols,
+            alpha=ridge_alpha,
+            random_state=random_state,
+        )
+    if model_name == "Random Forest":
+        return ModelConfig(
+            model_name=model_name,
+            target_col=target_col,
+            feature_cols=feature_cols,
+            n_estimators=rf_n_estimators,
+            max_depth=rf_max_depth,
+            min_samples_leaf=rf_min_samples_leaf,
+            random_state=random_state,
+        )
+    return ModelConfig(
+        model_name=model_name,
+        target_col=target_col,
+        feature_cols=feature_cols,
+        n_estimators=gb_n_estimators,
+        learning_rate=gb_learning_rate,
+        max_depth=gb_max_depth,
+        min_samples_leaf=gb_min_samples_leaf,
+        random_state=random_state,
+    )
+
+
+def rank_comparison_results(results: Sequence[TrainingResult]) -> list[TrainingResult]:
+    """依未四捨五入的原始測試期 MAE 由小到大排序比較結果。"""
+    return sorted(
+        results,
+        key=lambda r: (float(r.test_mae), float(r.test_rmse), -float(r.test_r2), r.model_name),
+    )
+
+
+def build_comparison_table_df(
+    results: Sequence[TrainingResult],
+    *,
+    include_baseline_row: bool = True,
+) -> pd.DataFrame:
+    """建立第 3 頁「模型績效排名」表格資料（保留完整數值精度，供介面統一格式化）。"""
+    ranked = rank_comparison_results(results)
+    rows: list[dict[str, Any]] = []
+    for idx, res in enumerate(ranked, start=1):
+        imp = compute_baseline_improvement(res)
+        rows.append(
+            {
+                "排名": str(idx),
+                "模型名稱": res.model_name,
+                "CV MAE": float(res.cv_mae_mean),
+                "測試 MAE": float(res.test_mae),
+                "測試 RMSE": float(res.test_rmse),
+                "測試 R²": float(res.test_r2),
+                "MA20 基準 MAE": float(res.baseline_test_mae)
+                if res.baseline_test_mae is not None
+                else None,
+                "MAE 改善點數": imp["mae_improve"],
+                "MAE 改善率（%）": imp["mae_improve_pct"],
+            }
+        )
+
+    if include_baseline_row and ranked:
+        ref = ranked[0]
+        if ref.baseline_test_mae is not None:
+            rows.append(
+                {
+                    "排名": "基準",
+                    "模型名稱": "MA20 基準（range_ma20）",
+                    "CV MAE": None,
+                    "測試 MAE": float(ref.baseline_test_mae),
+                    "測試 RMSE": float(ref.baseline_test_rmse)
+                    if ref.baseline_test_rmse is not None
+                    else None,
+                    "測試 R²": float(ref.baseline_test_r2)
+                    if ref.baseline_test_r2 is not None
+                    else None,
+                    "MA20 基準 MAE": float(ref.baseline_test_mae),
+                    "MAE 改善點數": 0.0,
+                    "MAE 改善率（%）": 0.0,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def build_comparison_export_df(
+    results: Sequence[TrainingResult],
+    *,
+    batch_run_id: int,
+    batch_timestamp: str,
+) -> pd.DataFrame:
+    """建立保留完整精度與完整實驗設定之五種模型比較結果 CSV DataFrame。"""
+    ranked = rank_comparison_results(results)
+    sklearn_ver = sklearn.__version__
+    rows: list[dict[str, Any]] = []
+    for idx, res in enumerate(ranked, start=1):
+        imp = compute_baseline_improvement(res)
+        rows.append(
+            {
+                "批次實驗編號": f"B#{batch_run_id}",
+                "實驗時間": batch_timestamp,
+                "模型名稱": res.model_name,
+                "排名": idx,
+                "預測目標": res.target_col,
+                "特徵名稱": ", ".join(res.feature_cols),
+                "訓練筆數": res.train_count,
+                "測試筆數": res.test_count,
+                "訓練日期區間": res.train_date_range,
+                "測試日期區間": res.test_date_range,
+                "交叉驗證折數": res.cv_folds,
+                "模型超參數": res.hyperparams_summary,
+                "CV MAE": float(res.cv_mae_mean),
+                "測試 MAE": float(res.test_mae),
+                "測試 RMSE": float(res.test_rmse),
+                "測試 R²": float(res.test_r2),
+                "MA20 基準 MAE": float(res.baseline_test_mae)
+                if res.baseline_test_mae is not None
+                else None,
+                "MAE 改善點數": imp["mae_improve"],
+                "MAE 改善率（%）": imp["mae_improve_pct"],
+                "random_state": res.random_state,
+                "Scikit-learn 版本": sklearn_ver,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def build_comparison_summary_paragraphs(
+    results: Sequence[TrainingResult],
+) -> tuple[str, str]:
+    """依實際比較結果動態產生研究結果摘要文字，不使用硬編碼或過度宣稱。"""
+    ranked = rank_comparison_results(results)
+    if not ranked:
+        return "", ""
+    best = ranked[0]
+    imp = compute_baseline_improvement(best)
+    mae_improve = imp["mae_improve"]
+    mae_improve_pct = imp["mae_improve_pct"]
+
+    if (
+        best.baseline_test_mae is not None
+        and mae_improve is not None
+        and mae_improve_pct is not None
+    ):
+        if mae_improve > 1e-12:
+            diff_text = (
+                f"相較 MA20 基準 {best.baseline_test_mae:.2f} 點，"
+                f"平均絕對誤差降低 {mae_improve:.2f} 點，相對改善率為 {mae_improve_pct:.2f}%。"
+            )
+        elif mae_improve < -1e-12:
+            diff_text = (
+                f"相較 MA20 基準 {best.baseline_test_mae:.2f} 點，"
+                f"平均絕對誤差高出 {abs(mae_improve):.2f} 點，相對變化為 {mae_improve_pct:.2f}%。"
+            )
+        else:
+            diff_text = f"與 MA20 基準 {best.baseline_test_mae:.2f} 點表現相同。"
+    else:
+        diff_text = "本次資料未包含可比較的 MA20 基準欄位。"
+
+    first_para = (
+        f"本次比較使用 {best.train_count:,} 筆訓練資料與 {best.test_count:,} 筆測試資料。"
+        f"{best.model_name} 的測試 MAE 最低，為 {best.test_mae:.2f} 點，{diff_text}"
+    )
+    second_para = (
+        "交叉驗證與保留測試集的模型排名可能不同，本次結果僅代表指定資料期間的比較結果。"
+    )
+    return first_para, second_para
+
+
 def build_experiment_record(result: TrainingResult) -> dict[str, Any]:
     """將 TrainingResult 轉為實驗紀錄表單列字典。"""
+    improvements = compute_baseline_improvement(result)
+    mae_improve_pct = improvements["mae_improve_pct"]
     return {
         "實驗": f"#{result.run_id}",
         "時間": result.timestamp,
@@ -757,8 +1052,11 @@ def build_experiment_record(result: TrainingResult) -> dict[str, Any]:
         "切分 (訓/測)": f"{result.train_count:,} / {result.test_count:,}",
         "CV MAE": round(result.cv_mae_mean, 2),
         "測試 MAE": round(result.test_mae, 2),
-        "基準 MAE": round(result.baseline_test_mae, 2)
+        "MA20 MAE": round(result.baseline_test_mae, 2)
         if result.baseline_test_mae is not None
+        else None,
+        "MAE 改善率 (%)": round(mae_improve_pct, 2)
+        if mae_improve_pct is not None
         else None,
         "RMSE": round(result.test_rmse, 2),
         "R²": round(result.test_r2, 4),

@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 import streamlit as st
 
 from ml_pipeline import (
+    COMPARISON_MODELS,
     DATE_COL,
     SUPPORTED_MODELS,
-    ModelConfig,
     SplitConfig,
+    TrainingResult,
     build_experiment_record,
+    build_model_config_for_model,
+    compute_baseline_improvement,
     get_feature_candidates,
     get_numeric_target_candidates,
+    rank_comparison_results,
     split_train_test,
     train_and_evaluate,
 )
@@ -57,6 +61,8 @@ with left_col:
             )
             if checked:
                 selected_features.append(col)
+
+        st.session_state["selected_features"] = list(selected_features)
 
     with st.container(border=True):
         st.markdown("**切分與驗證**")
@@ -209,20 +215,31 @@ with right_col:
             )
         )
 
+    rf_n_estimators = int(st.session_state.get("rf_n_estimators", 300))
+    rf_max_depth = int(st.session_state.get("rf_max_depth", 8))
+    rf_min_samples_leaf = int(st.session_state.get("rf_min_samples_leaf", 5))
+    gb_n_estimators = int(st.session_state.get("gb_n_estimators", 200))
+    gb_learning_rate = float(st.session_state.get("gb_learning_rate", 0.05))
+    gb_max_depth = int(st.session_state.get("gb_max_depth", 4))
+    ridge_alpha = float(st.session_state.get("ridge_alpha", 1.0))
+
     split_cfg = SplitConfig(
         mode="custom_date" if is_custom_split else "dataset_col",
         custom_split_date=custom_split_date,
         cv_folds=cv_folds,
     )
-    model_cfg = ModelConfig(
-        model_name=model_name,
+    model_cfg = build_model_config_for_model(
+        model_name,
         target_col=target_col,
         feature_cols=tuple(selected_features),
-        n_estimators=n_estimators,
-        max_depth=max_depth,
-        min_samples_leaf=min_samples_leaf,
-        learning_rate=learning_rate,
-        alpha=alpha,
+        rf_n_estimators=rf_n_estimators,
+        rf_max_depth=rf_max_depth,
+        rf_min_samples_leaf=rf_min_samples_leaf,
+        gb_n_estimators=gb_n_estimators,
+        gb_learning_rate=gb_learning_rate,
+        gb_max_depth=gb_max_depth,
+        gb_min_samples_leaf=rf_min_samples_leaf,
+        ridge_alpha=ridge_alpha,
         random_state=random_state,
     )
 
@@ -239,20 +256,37 @@ with right_col:
         st.markdown(f"特徵：{len(selected_features)} 個")
         st.markdown(f"訓練資料：{train_label} {len(train_preview):,} 筆")
         st.markdown(f"測試資料：{test_label} {len(test_preview):,} 筆")
-        model_row_left, model_row_right = st.columns([1.2, 1.0], vertical_alignment="center")
-        with model_row_left:
-            st.markdown(f"模型：{model_name}")
-        with model_row_right:
-            st.badge("基準：預測Y（公式）", color="blue")
+        st.markdown(f"模型：{model_name}")
+        st.badge(
+            "比較基準：近20日平均振幅（MA20）",
+            color="blue",
+            help="直接使用截至當日的近20日平均振幅，作為下一交易日的振幅預測，以評估機器學習模型的額外改善程度。",
+        )
+        st.caption(
+            "直接使用截至當日的近20日平均振幅，作為下一交易日的振幅預測，以評估機器學習模型的額外改善程度。"
+        )
 
         st.space("small")
-        train_clicked = st.button(
-            "開始訓練",
-            type="primary",
-            width="stretch",
-            key="train_btn",
-            disabled=(len(selected_features) == 0),
+        st.caption(
+            "使用相同資料、特徵及時間驗證方式，比較五種迴歸模型與 MA20 基準的預測表現。"
         )
+        btn_left, btn_right = st.columns(2)
+        with btn_left:
+            train_clicked = st.button(
+                "開始訓練",
+                type="primary",
+                width="stretch",
+                key="train_btn",
+                disabled=(len(selected_features) == 0),
+            )
+        with btn_right:
+            compare_clicked = st.button(
+                "一鍵比較五種模型",
+                type="secondary",
+                width="stretch",
+                key="compare_all_btn",
+                disabled=(len(selected_features) == 0),
+            )
 
         if len(selected_features) == 0:
             st.warning("請至少勾選一個特徵欄位才能開始訓練。", title="尚未選擇特徵")
@@ -269,6 +303,7 @@ with right_col:
                     )
                 st.session_state["run_counter"] = next_run_id
                 st.session_state["latest_result"] = result
+                st.session_state["single_eval_source"] = "手動單一訓練"
                 history: list[dict[str, object]] = list(
                     st.session_state.get("experiment_history", [])
                 )
@@ -285,3 +320,141 @@ with right_col:
                 )
             except ValueError as err:
                 st.error(str(err), title="無法執行訓練")
+
+        if compare_clicked:
+            next_batch_id = int(st.session_state.get("comparison_run_id", 0)) + 1
+            total_models = len(COMPARISON_MODELS)
+            batch_results: dict[str, TrainingResult] = {}
+            batch_errors: dict[str, str] = {}
+            batch_config: dict[str, object] = {
+                "target_col": target_col,
+                "feature_cols": tuple(selected_features),
+                "split_mode": split_cfg.mode,
+                "custom_split_date": custom_split_date.isoformat()
+                if custom_split_date is not None
+                else None,
+                "cv_folds": cv_folds,
+                "random_state": random_state,
+                "rf_n_estimators": rf_n_estimators,
+                "rf_max_depth": rf_max_depth,
+                "rf_min_samples_leaf": rf_min_samples_leaf,
+                "gb_n_estimators": gb_n_estimators,
+                "gb_learning_rate": gb_learning_rate,
+                "gb_max_depth": gb_max_depth,
+                "ridge_alpha": ridge_alpha,
+            }
+
+            with st.status(
+                "正在依序訓練五種迴歸模型...",
+                expanded=True,
+            ) as status_box:
+                progress_bar = st.progress(
+                    0.0,
+                    text=f"正在訓練 {COMPARISON_MODELS[0]}（1/{total_models}）",
+                )
+                step_caption = st.empty()
+                for idx, comp_model in enumerate(COMPARISON_MODELS, start=1):
+                    step_caption.write(f"正在訓練 {comp_model}（{idx}/{total_models}）")
+                    progress_bar.progress(
+                        (idx - 1) / total_models,
+                        text=f"正在訓練 {comp_model}（{idx}/{total_models}）",
+                    )
+                    comp_cfg = build_model_config_for_model(
+                        comp_model,
+                        target_col=target_col,
+                        feature_cols=tuple(selected_features),
+                        rf_n_estimators=rf_n_estimators,
+                        rf_max_depth=rf_max_depth,
+                        rf_min_samples_leaf=rf_min_samples_leaf,
+                        gb_n_estimators=gb_n_estimators,
+                        gb_learning_rate=gb_learning_rate,
+                        gb_max_depth=gb_max_depth,
+                        gb_min_samples_leaf=rf_min_samples_leaf,
+                        ridge_alpha=ridge_alpha,
+                        random_state=random_state,
+                    )
+                    try:
+                        comp_res = train_and_evaluate(
+                            df=df,
+                            split_cfg=split_cfg,
+                            model_cfg=comp_cfg,
+                            run_id=next_batch_id,
+                        )
+                        batch_results[comp_model] = comp_res
+                        progress_bar.progress(
+                            idx / total_models,
+                            text=f"已完成 {comp_model}（{idx}/{total_models}）",
+                        )
+                    except Exception as err:
+                        batch_errors[comp_model] = str(err)
+                        progress_bar.progress(
+                            idx / total_models,
+                            text=f"{comp_model} 訓練失敗（{idx}/{total_models}）",
+                        )
+
+                step_caption.empty()
+                is_complete = (
+                    len(batch_errors) == 0 and len(batch_results) == total_models
+                )
+                st.session_state["comparison_run_id"] = next_batch_id
+                st.session_state["comparison_timestamp"] = datetime.now(
+                    timezone(timedelta(hours=8))
+                ).strftime("%H:%M:%S")
+                st.session_state["comparison_config"] = batch_config
+                st.session_state["comparison_results"] = batch_results
+                st.session_state["comparison_errors"] = batch_errors
+                st.session_state["comparison_is_complete"] = is_complete
+
+                if batch_results:
+                    ranked_batch = rank_comparison_results(list(batch_results.values()))
+                    best_res = ranked_batch[0]
+                    st.session_state["selected_comparison_model"] = best_res.model_name
+                    best_imp = compute_baseline_improvement(best_res)
+                    best_pct = best_imp["mae_improve_pct"]
+                    base_str = (
+                        f"{best_res.baseline_test_mae:.2f} 點"
+                        if best_res.baseline_test_mae is not None
+                        else "—"
+                    )
+                    pct_str = f"{best_pct:.2f}%" if best_pct is not None else "—"
+                else:
+                    best_res = None
+                    base_str = "—"
+                    pct_str = "—"
+
+                if is_complete and best_res is not None:
+                    status_box.update(
+                        label="五種模型比較完成",
+                        state="complete",
+                        expanded=True,
+                    )
+                    st.success(
+                        f"測試 MAE 最低模型：{best_res.model_name}（{best_res.test_mae:.2f} 點）｜"
+                        f"MA20 基準 MAE：{base_str}｜相對改善率：{pct_str}",
+                        title="五種模型比較完成",
+                    )
+                else:
+                    status_box.update(
+                        label="五種模型比較尚未完整（部分模型訓練失敗）",
+                        state="error",
+                        expanded=True,
+                    )
+                    failed_lines = "；".join(
+                        f"{m}：{msg}" for m, msg in batch_errors.items()
+                    )
+                    st.error(
+                        f"失敗模型：{failed_lines}。已保留成功模型的比較結果（{len(batch_results)}/{total_models}），目前比較尚未完整。",
+                        title="部分模型訓練失敗",
+                    )
+                    if best_res is not None:
+                        st.info(
+                            f"目前已成功模型中最低測試 MAE：{best_res.model_name}（{best_res.test_mae:.2f} 點）｜"
+                            f"MA20 基準 MAE：{base_str}｜相對改善率：{pct_str}",
+                        )
+
+            if batch_results:
+                st.page_link(
+                    "app_pages/evaluation_results.py",
+                    label="前往「3 評估結果」查看五種模型比較",
+                    icon=":material/monitoring:",
+                )

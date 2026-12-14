@@ -6,6 +6,8 @@ import pandas as pd
 import streamlit as st
 
 from ml_pipeline import (
+    BASELINE_COL,
+    BASELINE_SOURCE_COL,
     DEV_SPLIT_VALUE,
     SPLIT_COL,
     TARGET_COL_DEFAULT,
@@ -30,7 +32,21 @@ kpi_cols = st.columns(4)
 with kpi_cols[0]:
     st.metric("總筆數", f"{overview.row_count:,}", border=True, height="stretch")
 with kpi_cols[1]:
-    st.metric("欄位數", f"{overview.col_count:,}", border=True, height="stretch")
+    derived_note = (
+        f"另含{overview.derived_col_count}個衍生基準預測欄位"
+        if overview.derived_col_count > 0
+        else None
+    )
+    st.metric(
+        "建模資料欄位數",
+        f"{overview.col_count:,}",
+        delta=derived_note,
+        delta_color="off",
+        delta_arrow="off",
+        help="實際載入至建模 DataFrame 的欄位數；「基準預測Y（MA20）」於檢視時動態衍生，不納入模型輸入特徵數。",
+        border=True,
+        height="stretch",
+    )
 with kpi_cols[2]:
     has_dates = overview.date_min != "—" and overview.date_max != "—"
     date_span = f"{overview.date_min[:4]} – {overview.date_max[:4]}" if has_dates else "—"
@@ -108,11 +124,18 @@ with top_left:
                 f"{item['檔名']}（{item['原始列數']:,} 列 × {item['原始欄數']} 欄，{item['備註']}）"
                 for item in source_summaries
             )
-            st.caption(f"來源檔明細：{source_notes}；「預測Y（公式）」由 特徵工程X3_建模資料.csv 依日期合併。")
+            st.caption(
+                f"來源檔明細：{source_notes}。基準模型採用近20日平均振幅，作為次一交易日振幅的預測值。"
+            )
+        else:
+            st.caption("基準模型採用近20日平均振幅，作為次一交易日振幅的預測值。")
 
 with top_right:
     with st.container(border=True, height="stretch"):
-        st.markdown("**欄位角色**")
+        st.markdown(
+            "**欄位角色**",
+            help="直接取用 range_ma20 作為次日振幅預測基準，不額外增加模型輸入特徵。",
+        )
         st.dataframe(
             overview.column_roles,
             hide_index=True,
@@ -130,7 +153,7 @@ with mid_left:
             column_config={
                 "相關係數": st.column_config.NumberColumn("相關係數", format="%.2f"),
             },
-            alt="目標 Y 與各數值欄位及公式基準的相關係數",
+            alt="目標 Y 與各數值特徵欄位的相關係數",
         )
 
 with mid_right:
@@ -145,14 +168,16 @@ with mid_right:
             {"統計項目": "最大值", "數值": stats["max"]},
         ]
         if overview.baseline_mae is not None:
-            stats_rows.append({"統計項目": "公式基準 MAE", "數值": overview.baseline_mae})
+            stats_rows.append(
+                {"統計項目": "MA20 基準 MAE（全體資料）", "數值": overview.baseline_mae}
+            )
         st.dataframe(
             pd.DataFrame(stats_rows),
             hide_index=True,
             column_config={
                 "數值": st.column_config.NumberColumn("數值", format="%,.2f"),
             },
-            alt="目標 Y 的集中趨勢、離散程度與公式基準 MAE 統計",
+            alt="目標 Y 的集中趨勢、離散程度與全體資料 MA20 基準 MAE 統計",
         )
 
 train_file_name = (
@@ -201,6 +226,9 @@ with st.container(border=True):
         )
     else:
         preview_df = df.head(5)
+
+    if BASELINE_SOURCE_COL in preview_df.columns and BASELINE_COL not in preview_df.columns:
+        preview_df = preview_df.assign(**{BASELINE_COL: preview_df[BASELINE_SOURCE_COL]})
 
     st.dataframe(
         preview_df,
