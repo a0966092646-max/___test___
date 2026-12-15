@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import importlib
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+
+import ml_pipeline
+
+# Streamlit 更新主程式後，常駐程序可能仍保留更新前的單一 CSV 版本。
+# 僅在介面過舊時重新載入，避免一般互動重建模型類別。
+if not all(hasattr(ml_pipeline, name) for name in (
+    "BASELINE_VERSION", "TRAIN_DATASET_PATH", "SourceFileInfo", "get_source_files_summary",
+)):
+    importlib.reload(ml_pipeline)
 
 from ml_pipeline import (
     BASELINE_VERSION,
