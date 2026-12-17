@@ -160,7 +160,10 @@ def fit_workbench(df, split_cfg, model_cfg, run_id, options, progress, *,
         progress("HistGradientBoosting 已沿用相同設定的結果")
         return r
     progress(f"HistGradientBoosting 訓練中，max_iter={model_cfg.n_estimators}")
-    r = fit(df, split_cfg, model_cfg, run_id, options, progress)
+    # Shared cloud CPUs can stall when OpenMP workers outnumber the CPU quota.
+    from threadpoolctl import threadpool_limits
+    with threadpool_limits(limits=1, user_api="openmp"):
+        r = fit(df, split_cfg, model_cfg, run_id, options, progress)
     if len(cache) >= 3 and key not in cache:
         cache.pop(next(iter(cache)))
     cache[key] = deepcopy(r)
