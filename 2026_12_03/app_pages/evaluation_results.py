@@ -9,7 +9,6 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 import streamlit as st
-from hybrid import showcase
 
 from ml_pipeline import (
     BASELINE_PRED_EXPORT_COL,
@@ -105,7 +104,6 @@ def _is_comparison_config_stale(
         "gb_max_depth": int(st.session_state.get("gb_max_depth", 4)),
         "ridge_alpha": float(st.session_state.get("ridge_alpha", 1.0)),
     }
-    if comp_cfg.get("net") and comp_cfg["net"]!=st.session_state.get("net_options"):return True
     for key, val in current_sig.items():
         if comp_cfg.get(key) != val:
             return True
@@ -153,60 +151,48 @@ baseline_all_mae = compute_baseline_mae(
 )
 
 st.title("評估結果")
-mode=st.radio("結果來源",["七模型展示結果","自訂實驗"],horizontal=True,key="display_mode",persist_state="session")
-demo=mode=="七模型展示結果"
-if demo:
-    if "demo_results" not in st.session_state:
-        st.session_state["demo_results"]=showcase()
-    comp_dict=st.session_state["demo_results"]
-    comp_results_list=list(comp_dict.values())
-    comp_errors={};comp_is_complete=True;comp_run_id=0;comp_config=None;comp_timestamp="七模型展示結果"
-    manual_result=None
-    st.caption("七分鐘版第 22、45 頁｜952 筆保留測試資料。GRU、LSTM 為三種子逐日平均，直方圖梯度提升樹採線上匯出值。原樣本含次日品質篩選，僅供歷史評估。")
-else:
-    st.caption("顯示本次連線的訓練結果。可在第 2 頁切換特徵與參數，重新訓練單一模型、五模型或七模型。")
-count=7 if demo or (comp_config and comp_config.get("net")) else 5
-title="七種模型比較" if count==7 else "五種模型比較"
-source_key="demo_source" if demo else "single_eval_source"
-tab_single,tab_compare=st.tabs(["單一模型評估",title],key="demo_tabs" if demo else "eval_tabs")
+st.caption(
+    "檢視單一模型在保留測試期的預測表現，或於「五種模型比較」頁籤比較五種迴歸模型與 MA20 基準。"
+)
+
+tab_single, tab_compare = st.tabs(["單一模型評估", "五種模型比較"], key="eval_tabs")
 
 with tab_single:
     # 若已有五種模型比較結果，提供下拉選單直接檢視各完成模型（不重覆訓練，也不覆蓋手動訓練結果）
     result: TrainingResult | None = manual_result
     if comp_results_list:
         ranked_comp = rank_comparison_results(comp_results_list)
-        prefix="專題展示：" if demo else f"批次比較 #{comp_run_id}："
-        comp_options=[prefix+r.model_name for r in ranked_comp]
+        comp_options = [f"批次比較 #{comp_run_id}：{r.model_name}" for r in ranked_comp]
         source_options: list[str] = []
         if manual_result is not None:
             source_options.append("手動單一訓練")
         source_options.extend(comp_options)
 
-        if st.session_state.get(source_key) not in source_options:
-            selected_name = "GRU" if demo else st.session_state.get("selected_comparison_model")
+        if st.session_state.get("single_eval_source") not in source_options:
+            selected_name = st.session_state.get("selected_comparison_model")
             default_opt = (
-                prefix+selected_name
+                f"批次比較 #{comp_run_id}：{selected_name}"
                 if selected_name in comp_dict
                 else source_options[0]
             )
-            st.session_state[source_key] = default_opt
+            st.session_state["single_eval_source"] = default_opt
 
         sel_col, dl_col = st.columns([3.2, 1.0], vertical_alignment="bottom")
         with sel_col:
             chosen_source = st.selectbox(
                 "檢視模型結果來源",
                 options=source_options,
-                key=source_key,
+                key="single_eval_source",
                 persist_state="session",
                 help="可直接切換手動訓練結果或本次批次比較中任一已完成模型，無須重新訓練。",
             )
         if chosen_source == "手動單一訓練":
             result = manual_result
         else:
-
+            prefix = f"批次比較 #{comp_run_id}："
             chosen_model_name = chosen_source.removeprefix(prefix)
             result = comp_dict.get(chosen_model_name, manual_result)
-            if result is not None and not demo:
+            if result is not None:
                 st.session_state["selected_comparison_model"] = result.model_name
     else:
         _, dl_col = st.columns([3.2, 1.0], vertical_alignment="center")
@@ -231,7 +217,7 @@ with tab_single:
             key="download_pred_csv",
         )
 
-    kpi_cols = st.columns(5)
+    kpi_cols = st.columns(4)
     if result is None:
         with kpi_cols[0]:
             st.metric(
@@ -316,30 +302,12 @@ with tab_single:
             if baseline_all_mae is not None
             else ""
         )
-        prefix_note="七模型展示結果" if demo else f"實驗 #{result.run_id}"
-        cv_more=f"、RMSE：{result.cv_rmse_mean:.2f}、R²：{result.cv_r2_mean:.4f}" if np.isfinite(result.cv_rmse_mean) else "（原紀錄僅有五折平均 MAE）"
-        st.caption(f"{prefix_note}（{result.model_name}）｜{result.cv_folds} 折時間序列驗證平均 MAE：{result.cv_mae_mean:.3f}{cv_more}{all_note}")
-    with kpi_cols[4]:
-        da=result.da if result else None
-        st.metric("振幅方向 DA",f"{da:.2f}%" if da is not None else "—",border=True,height="stretch",help="預測與實際次日振幅相對當日的變化方向相同，即判斷正確。")
-    if result:
-        daily=result.eval_df
-        if "判斷" in daily:
-            good=(daily.判斷=="正確").sum()
-            valid=daily.判斷.isin(["正確","錯誤"]).sum()
-            st.caption(f"振幅擴大或縮小判對 {good}／{valid} 天，排除 {(daily.判斷=='持平排除').sum()} 天實際持平。DA 不代表價格漲跌或交易勝率。")
-        with st.expander("逐日預測與交叉驗證明細"):
-            if "判斷" in daily:
-                selected=st.selectbox("預測發出日",daily.日期.tolist(),index=len(daily)-1)
-                row=daily[daily.日期==selected].iloc[0]
-                st.write(f"當日 {row.range_pts:.0f} 點，預測次日 {row.模型預測振幅:.2f} 點，實際 {row.實際振幅:.0f} 點。預測{row.預測方向}，實際{row.實際方向}，{row.判斷}。")
-                st.dataframe(pd.crosstab(daily.實際方向,daily.預測方向).rename(columns=lambda x:"預測"+x))
-            st.dataframe(daily,hide_index=True)
-            if len(result.cv_fold_metrics):
-                if result.cv_da is not None:st.caption(f"各折 DA 算術平均 {result.cv_da:.2f}%")
-                st.dataframe(result.cv_fold_metrics,hide_index=True)
-                st.download_button("下載逐折評分 CSV",result.cv_fold_metrics.to_csv(index=False).encode("utf-8-sig"),"folds.csv","text/csv")
-            else:st.info("本次沒有可用的逐折預測。")
+        st.caption(
+            f"實驗 #{result.run_id}（{result.model_name}）｜ "
+            f"{result.cv_folds} 折 TimeSeriesSplit CV 平均 MAE：{result.cv_mae_mean:.2f}、"
+            f"RMSE：{result.cv_rmse_mean:.2f}、R²：{result.cv_r2_mean:.4f}{all_note}"
+        )
+
     row1_left, row1_right = st.columns(2)
 
     with row1_left:
@@ -540,21 +508,10 @@ with tab_single:
 
     with row2_right:
         with st.container(border=True, height="stretch"):
-            network=result is not None and result.curves is not None and not result.curves.empty
-            st.markdown("**訓練與驗證學習曲線**" if network else "**特徵重要度**")
+            st.markdown("**特徵重要度**")
             if result is None:
                 _render_placeholder_box("訓練後顯示 range_ma20、range_pts、regime_post_2011 的重要度")
-            elif network:
-                curves=result.curves
-                seed=st.selectbox("訓練種子",curves.種子.unique().tolist())
-                curve=curves[curves.種子==seed]
-                st.caption(f"內層驗證選用第 {int(curve.採用輪次.iloc[0])} 輪，誤差單位為點。")
-                st.line_chart(curve,x="輪次",y=["訓練MAE","驗證MAE"],height=245)
-                st.download_button("下載學習曲線 CSV",curves.to_csv(index=False).encode("utf-8-sig"),"curves.csv","text/csv")
-            elif result.importance_df.empty:
-                st.info("線上匯出檔沒有特徵重要度，請在自訂模式訓練後檢視。")
             else:
-                if demo:st.caption("依原管線重算的訓練期置換重要度。" if result.model_name=="HistGradientBoosting" else "展示版採測試期置換重要度，依 MAE 增量正規化。")
                 imp_df = result.importance_df.sort_values("重要性", ascending=True).copy()
                 imp_df["百分比"] = (imp_df["重要性"] * 100.0).round(2)
                 st.echarts_chart(
@@ -598,8 +555,6 @@ with tab_single:
                 hist_df,
                 hide_index=True,
                 column_config={
-                    "DA (%)":st.column_config.NumberColumn("DA",format="%.2f%%"),
-                    "CV DA (%)":st.column_config.NumberColumn("CV DA",format="%.2f%%"),
                     "CV MAE": st.column_config.NumberColumn("CV MAE", format="%.2f"),
                     "測試 MAE": st.column_config.NumberColumn("測試 MAE", format="%.2f"),
                     "MA20 MAE": st.column_config.NumberColumn("MA20 MAE", format="%.2f"),
@@ -609,12 +564,6 @@ with tab_single:
                 },
                 alt="歷次訓練實驗設定與 MA20 基準比較紀錄表",
             )
-
-    if history or st.session_state.get("batch_log"):
-        with st.expander("下載單次與批次實驗紀錄"):
-            log=pd.DataFrame(history+st.session_state.get("batch_log",[]))
-            st.dataframe(log,hide_index=True)
-            st.download_button("下載實驗紀錄 CSV",log.to_csv(index=False).encode("utf-8-sig"),"experiments.csv","text/csv")
 
 with tab_compare:
     if not comp_results_list:
@@ -644,7 +593,7 @@ with tab_compare:
                 else "部分模型未完成"
             )
             st.warning(
-                f"本次{title}尚未完整（成功 {len(comp_results_list)}/{count}）：{failed_text}。",
+                f"本次五種模型比較尚未完整（成功 {len(comp_results_list)}/5）：{failed_text}。",
                 title="比較尚未完整",
             )
 
@@ -658,7 +607,7 @@ with tab_compare:
         meta_left, meta_right = st.columns([3.0, 1.2], vertical_alignment="center")
         with meta_left:
             st.caption(
-                ("七分鐘發表版｜" if demo else f"批次實驗 B#{comp_run_id}（{comp_timestamp or best_res.timestamp}）｜") +
+                f"批次實驗 B#{comp_run_id}（{comp_timestamp or best_res.timestamp}）｜"
                 f"目標：{best_res.target_col}｜特徵：{', '.join(best_res.feature_cols)}｜"
                 f"訓練 {best_res.train_count:,} 筆（{best_res.train_date_range}）／"
                 f"測試 {best_res.test_count:,} 筆（{best_res.test_date_range}）｜"
@@ -666,9 +615,9 @@ with tab_compare:
             )
         with meta_right:
             st.download_button(
-                "下載"+title+"結果 CSV",
+                "下載五種模型比較結果 CSV",
                 data=comp_csv_bytes,
-                file_name=f"ml_{count}_models_comparison_batch_{comp_run_id}.csv",
+                file_name=f"ml_five_models_comparison_batch_{comp_run_id}.csv",
                 mime="text/csv",
                 width="stretch",
                 key="download_comparison_csv",
@@ -676,34 +625,28 @@ with tab_compare:
 
         # 第一區：研究成果摘要
         summary_cols = st.columns(4)
-        baseline = best_res.baseline_test_mae
-        da, cv_da = best_res.da, best_res.cv_da
         with summary_cols[0]:
             st.metric(
                 "測試 MAE 最低模型",
                 best_res.model_name,
-                delta=f"{len(ranked_results)} 種模型比較",
-                delta_color="gray", delta_arrow="off",
-                border=True, height="stretch",
+                border=True,
+                height="stretch",
             )
         with summary_cols[1]:
             st.metric(
-                "最低測試 MAE",
-                f"{best_res.test_mae:.2f} 點",
-                delta=(f"MA20 基準 {baseline:.2f} 點"
-                       if baseline is not None and math.isfinite(baseline) else "MA20 基準 —"),
-                delta_color="gray", delta_arrow="off",
-                border=True, height="stretch",
+                "MA20 基準 MAE",
+                f"{best_res.baseline_test_mae:.2f} 點"
+                if best_res.baseline_test_mae is not None
+                else "—",
+                border=True,
+                height="stretch",
             )
         with summary_cols[2]:
             st.metric(
-                "振幅方向準確率 DA",
-                f"{da:.2f}%" if da is not None and math.isfinite(da) else "—",
-                delta=(f"CV DA {cv_da:.2f}%"
-                       if cv_da is not None and math.isfinite(cv_da) else "CV DA —"),
-                delta_color="gray", delta_arrow="off",
-                help="顯示測試 MAE 最低模型判對次日振幅擴大或縮小的比例，排除實際持平日。CV DA 為各折 DA 的算術平均。",
-                border=True, height="stretch",
+                "最低測試 MAE",
+                f"{best_res.test_mae:.2f} 點",
+                border=True,
+                height="stretch",
             )
         with summary_cols[3]:
             imp_pct = best_imp["mae_improve_pct"]
@@ -746,8 +689,6 @@ with tab_compare:
                 column_config={
                     "排名": st.column_config.TextColumn("排名"),
                     "模型名稱": st.column_config.TextColumn("模型名稱"),
-                    "DA (%)":st.column_config.NumberColumn("DA",format="%.2f%%"),
-                    "CV DA (%)":st.column_config.NumberColumn("CV DA",format="%.2f%%"),
                     "CV MAE": st.column_config.NumberColumn("CV MAE", format="%.3f"),
                     "測試 MAE": st.column_config.NumberColumn("測試 MAE", format="%.3f"),
                     "測試 RMSE": st.column_config.NumberColumn("測試 RMSE", format="%.2f"),
@@ -762,10 +703,10 @@ with tab_compare:
                         "MAE 改善率（%）", format="%.2f%%"
                     ),
                 },
-                alt="各模型與 MA20 基準於保留測試集之績效排名表",
+                alt="五種迴歸模型與 MA20 基準於保留測試集之績效排名表",
             )
             st.caption(
-                "DA 為測試期振幅方向準確率，CV DA 為各折準確率的算術平均。排名依本次保留測試集 MAE 排序。CV MAE 為訓練期間的時間序列交叉驗證結果，兩者反映不同期間的模型表現。"
+                "排名依本次保留測試集 MAE 排序。CV MAE 為訓練期間的時間序列交叉驗證結果，兩者反映不同期間的模型表現。"
             )
 
         # 第三區：視覺化圖表（並排兩張）
@@ -774,7 +715,7 @@ with tab_compare:
 
         with chart_left:
             with st.container(border=True, height="stretch"):
-                st.markdown(f"**{count} 種模型測試 MAE 比較**")
+                st.markdown("**五種模型測試 MAE 比較**")
                 st.caption("水平圓點圖｜橫軸為測試集 MAE（點），MAE 越低代表預測誤差越小")
                 dot_rows: list[dict[str, object]] = []
                 all_mae_vals = [float(r.test_mae) for r in ranked_results]
@@ -875,8 +816,8 @@ with tab_compare:
                         },
                         "series": [best_series, other_series],
                     },
-                    height=360 if count==7 else 310,
-                    alt="各模型測試 MAE 水平圓點圖比較與 MA20 基準線",
+                    height=310,
+                    alt="五種迴歸模型測試 MAE 水平圓點圖比較與 MA20 基準線",
                 )
 
         with chart_right:
@@ -1031,12 +972,10 @@ with tab_compare:
                             },
                             "series": bar_series,
                         },
-                        height=360 if count==7 else 310,
-                        alt="各模型相較 MA20 基準的 MAE 改善率水平長條圖",
+                        height=310,
+                        alt="五種模型相較 MA20 基準的 MAE 改善率水平長條圖",
                     )
 
-        from hybrid import bundle
-        st.download_button("下載本次比較全部逐日預測 ZIP",bundle(ranked_results,export_df),"comparison.zip","application/zip")
         # 第四區：研究結果摘要
         first_para, second_para = build_comparison_summary_paragraphs(ranked_results)
         with st.container(border=True):
