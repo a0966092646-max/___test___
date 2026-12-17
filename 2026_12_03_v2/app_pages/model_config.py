@@ -36,7 +36,7 @@ date_min = pd.to_datetime(df[DATE_COL]).min().date()
 date_max = pd.to_datetime(df[DATE_COL]).max().date()
 
 st.title("特徵與模型設定")
-st.caption("設定目標與特徵、切分方式與模型超參數，右側即時顯示本次實驗摘要。")
+st.caption("設定目標與特徵、切分方式與模型超參數，可在「切分與驗證」下方查看本次實驗摘要。")
 
 left_col, right_col = st.columns([1.05, 1.0], gap="large")
 
