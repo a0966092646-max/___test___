@@ -137,3 +137,31 @@ def bundle(results, summary):
             if r.curves is not None and len(r.curves):
                 put(r.model_name + "_曲線", r.curves)
     return f.getvalue()
+
+def fit_workbench(df, split_cfg, model_cfg, run_id, options, progress, *,
+                  cache, quick=False, reuse=True):
+    """Only reuse deterministic Hist results within this Streamlit session."""
+    from dataclasses import replace
+    from datetime import timezone, timedelta
+    from joblib import hash as digest
+    from copy import deepcopy
+    if model_cfg.model_name != "HistGradientBoosting":
+        return fit(df, split_cfg, model_cfg, run_id, options, progress)
+    start = perf_counter()
+    if quick:
+        model_cfg = replace(model_cfg, n_estimators=50)
+    key = (ml.BASELINE_VERSION, digest(df), split_cfg, model_cfg)
+    if reuse and key in cache:
+        r = deepcopy(cache[key])
+        r.run_id = run_id
+        r.timestamp = datetime.now(timezone(timedelta(hours=8))).strftime("%H:%M:%S")
+        r.duration_sec = perf_counter() - start
+        r.hyperparams_summary += "（沿用相同設定的結果）"
+        progress("HistGradientBoosting 已沿用相同設定的結果")
+        return r
+    progress(f"HistGradientBoosting 訓練中，max_iter={model_cfg.n_estimators}")
+    r = fit(df, split_cfg, model_cfg, run_id, options, progress)
+    if len(cache) >= 3 and key not in cache:
+        cache.pop(next(iter(cache)))
+    cache[key] = deepcopy(r)
+    return r

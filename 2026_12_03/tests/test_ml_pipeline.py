@@ -563,6 +563,9 @@ class TestStreamlitWorkbench(unittest.TestCase):
         # 訓練前進入第 3 頁：全體 MA20 基準 MAE 應為 41.04，其餘指標為 —
         at.switch_page("app_pages/evaluation_results.py").run()
         self.assertFalse(at.exception, msg=f"Eval pre-train failed: {at.exception}")
+        # 新版預設展示已核實的七模型，切至自訂實驗後檢查原始空白狀態。
+        self.assertEqual(at.metric[4].value, "72.46%")
+        at.radio(key="display_mode").set_value("自訂實驗").run()
         self.assertEqual(at.metric[0].label, "基準 MAE（MA20，全體）")
         self.assertEqual(at.metric[0].value, "41.04")
         self.assertEqual(at.metric[1].value, "—")
@@ -626,6 +629,9 @@ class TestStreamlitWorkbench(unittest.TestCase):
         # 未比較前進入第 3 頁，應顯示引導訊息
         at.switch_page("app_pages/evaluation_results.py").run()
         self.assertFalse(at.exception)
+        # 新版預設展示已核實的七模型，切至自訂實驗後檢查原始空白狀態。
+        self.assertEqual(at.metric[4].value, "72.46%")
+        at.radio(key="display_mode").set_value("自訂實驗").run()
         info_text = "\n".join(el.value for el in at.info)
         self.assertIn("一鍵比較五種模型", info_text)
 
@@ -652,7 +658,7 @@ class TestStreamlitWorkbench(unittest.TestCase):
         self.assertFalse(at.exception, msg=f"Eval comparison tab failed: {at.exception}")
         metric_map = {m.label: m.value for m in at.metric}
         self.assertEqual(metric_map["測試 MAE 最低模型"], "Gradient Boosting")
-        self.assertEqual(metric_map["MA20 基準 MAE"], "36.49 點")
+        self.assertEqual(next(m.delta for m in at.metric if m.label == "最低測試 MAE"), "MA20 基準 36.49 點")
         self.assertEqual(metric_map["最低測試 MAE"], "35.04 點")
         self.assertEqual(metric_map["MAE 相對改善率"], "3.98%")
 

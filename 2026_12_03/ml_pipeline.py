@@ -149,13 +149,44 @@ class TrainingResult:
     eval_df: pd.DataFrame
     importance_df: pd.DataFrame
     duration_sec: float
-    pipeline: Pipeline
+    pipeline: Pipeline | None
     baseline_version: str = BASELINE_VERSION
     train_date_range: str = "—"
     test_date_range: str = "—"
     hyperparams_summary: str = ""
     random_state: int = 42
 
+    curves: pd.DataFrame | None = None
+    baseline_cv_mae: float | None = None
+    baseline_cv_da: float | None = None
+
+    @property
+    def da(self):
+        return accuracy(self.eval_df)
+
+    @property
+    def baseline_da(self):
+        if self.target_col!=TARGET_COL_DEFAULT or BASELINE_PRED_EXPORT_COL not in self.eval_df or "range_pts" not in self.eval_df:
+            return None
+        return accuracy(directions(self.eval_df["實際振幅"],self.eval_df[BASELINE_PRED_EXPORT_COL],self.eval_df["range_pts"]))
+
+    @property
+    def cv_da(self):
+        if "DA (%)" not in self.cv_fold_metrics or self.cv_fold_metrics.empty:return None
+        v=self.cv_fold_metrics["DA (%)"].mean()
+        return float(v) if pd.notna(v) else None
+
+def directions(actual,pred,today):
+    x=np.asarray(actual)-np.asarray(today)
+    y=np.asarray(pred)-np.asarray(today)
+    def label(z):return np.select([z>0,z<0],["擴大","縮小"],default="持平")
+    return pd.DataFrame({"實際方向":label(x),"預測方向":label(y),
+        "判斷":np.select([~np.isfinite(x+y),x==0,x*y>0],["缺值排除","持平排除","正確"],default="錯誤")})
+
+def accuracy(d):
+    if "判斷" not in d:return None
+    valid=d["判斷"].isin(["正確","錯誤"])
+    return float(100*d["判斷"].eq("正確").sum()/valid.sum()) if valid.any() else None
 
 def get_source_files_summary(
     train_path: Path | str = TRAIN_DATASET_PATH,
@@ -429,7 +460,7 @@ def build_pipeline(model_cfg: ModelConfig) -> Pipeline:
             max_depth=model_cfg.max_depth,
             min_samples_leaf=model_cfg.min_samples_leaf,
             random_state=model_cfg.random_state,
-            n_jobs=-1,
+            n_jobs=1,  # 固定樹的加總順序，讓單次與批次預測逐位一致。
         )
     elif name == "Gradient Boosting":
         estimator = GradientBoostingRegressor(
@@ -500,6 +531,7 @@ def _run_time_series_cv(
     cv_folds: int,
     feature_dates: pd.Series | None = None,
     label_dates: pd.Series | None = None,
+    today: pd.Series | None = None,
 ) -> pd.DataFrame:
     """在時間序列訓練集上執行 TimeSeriesSplit 交叉驗證並回傳各折指標。"""
     tscv = TimeSeriesSplit(n_splits=cv_folds)
@@ -517,6 +549,7 @@ def _run_time_series_cv(
         fold_rows.append(
             {
                 "折次": fold_idx,
+                "DA (%)":accuracy(directions(val_true,val_pred,today.iloc[val_idx])) if today is not None else None,
                 "訓練筆數": int(len(tr_idx)),
                 "驗證筆數": int(len(val_idx)),
                 "MAE": float(mean_absolute_error(val_true, val_pred)),
@@ -587,10 +620,20 @@ def train_and_evaluate(
 
     cv_df = _run_time_series_cv(
         x_train, y_train, model_cfg, split_cfg.cv_folds,
+        today=train_df.get("range_pts") if model_cfg.target_col==TARGET_COL_DEFAULT else None,
         feature_dates=pd.to_datetime(train_df[DATE_COL]) if model_cfg.target_col == TARGET_COL_DEFAULT else None,
         label_dates=train_df[label_date_col] if model_cfg.target_col == TARGET_COL_DEFAULT else None,
     )
 
+    base_maes, base_das = [], []
+    if BASELINE_SOURCE_COL in train_df and model_cfg.target_col == TARGET_COL_DEFAULT:
+        for _, ix in TimeSeriesSplit(n_splits=split_cfg.cv_folds).split(train_df):
+            v = train_df.iloc[ix]
+            base_maes.append((v[TARGET_COL_DEFAULT]-v[BASELINE_SOURCE_COL]).abs().mean())
+            if "range_pts" in v:
+                da = accuracy(directions(v[TARGET_COL_DEFAULT],v[BASELINE_SOURCE_COL],v.range_pts))
+                if da is not None:
+                    base_das.append(da)
     final_pipe = build_pipeline(model_cfg)
     final_pipe.fit(x_train, y_train)
     y_pred = np.asarray(final_pipe.predict(x_test), dtype=float)
@@ -641,6 +684,9 @@ def train_and_evaluate(
         eval_data[BASELINE_RESIDUAL_EXPORT_COL] = np.round(base_residuals, 6)
 
     eval_df = pd.DataFrame(eval_data)
+    if model_cfg.target_col == TARGET_COL_DEFAULT and "range_pts" in test_df:
+        eval_df["range_pts"]=test_df["range_pts"]
+        eval_df=pd.concat([eval_df,directions(y_true,y_pred,test_df["range_pts"])],axis=1)
     importance_df = _compute_feature_importance(final_pipe, feature_cols, x_train)
     duration_sec = round(perf_counter() - start_ts, 3)
     train_date_range = (
@@ -669,6 +715,8 @@ def train_and_evaluate(
         cv_rmse_mean=float(cv_df["RMSE"].mean()),
         cv_r2_mean=float(cv_df["R²"].mean()),
         cv_fold_metrics=cv_df,
+        baseline_cv_mae=float(np.mean(base_maes)) if base_maes else None,
+        baseline_cv_da=float(np.mean(base_das)) if base_das else None,
         test_mae=test_mae,
         test_rmse=test_rmse,
         test_r2=test_r2,
@@ -860,6 +908,8 @@ def build_model_config_for_model(
     random_state: int = 42,
 ) -> ModelConfig:
     """依模型種類組裝各自的獨立超參數設定，避免誤套其他模型的參數。"""
+    if model_name in ("GRU","LSTM"):
+        return ModelConfig(model_name=model_name,target_col=target_col,feature_cols=feature_cols,random_state=random_state)
     if model_name not in SUPPORTED_MODELS:
         raise ValueError(f"不支援的模型類型：{model_name}")
     if model_name == "Linear Regression":
@@ -925,6 +975,8 @@ def build_comparison_table_df(
                 "測試 MAE": float(res.test_mae),
                 "測試 RMSE": float(res.test_rmse),
                 "測試 R²": float(res.test_r2),
+                "DA (%)":res.da,
+                "CV DA (%)":res.cv_da,
                 "MA20 基準 MAE": float(res.baseline_test_mae)
                 if res.baseline_test_mae is not None
                 else None,
@@ -940,7 +992,9 @@ def build_comparison_table_df(
                 {
                     "排名": "基準",
                     "模型名稱": "MA20 基準（range_ma20）",
-                    "CV MAE": None,
+                    "CV MAE": ref.baseline_cv_mae,
+                    "CV DA (%)":ref.baseline_cv_da,
+                    "DA (%)":ref.baseline_da,
                     "測試 MAE": float(ref.baseline_test_mae),
                     "測試 RMSE": float(ref.baseline_test_rmse)
                     if ref.baseline_test_rmse is not None
@@ -986,13 +1040,16 @@ def build_comparison_export_df(
                 "測試 MAE": float(res.test_mae),
                 "測試 RMSE": float(res.test_rmse),
                 "測試 R²": float(res.test_r2),
+                "DA (%)":res.da,
+                "CV DA (%)":res.cv_da,
                 "MA20 基準 MAE": float(res.baseline_test_mae)
                 if res.baseline_test_mae is not None
                 else None,
                 "MAE 改善點數": imp["mae_improve"],
                 "MAE 改善率（%）": imp["mae_improve_pct"],
                 "random_state": res.random_state,
-                "Scikit-learn 版本": sklearn_ver,
+                "Scikit-learn 版本": sklearn_ver if res.run_id and res.model_name not in ("GRU","LSTM") else "—",
+                "MA20 DA (%)":res.baseline_da,
             }
         )
     return pd.DataFrame(rows)
@@ -1051,6 +1108,8 @@ def build_experiment_record(result: TrainingResult) -> dict[str, Any]:
         "特徵": ", ".join(result.feature_cols),
         "切分 (訓/測)": f"{result.train_count:,} / {result.test_count:,}",
         "CV MAE": round(result.cv_mae_mean, 2),
+        "DA (%)":result.da,
+        "CV DA (%)":result.cv_da,
         "測試 MAE": round(result.test_mae, 2),
         "MA20 MAE": round(result.baseline_test_mae, 2)
         if result.baseline_test_mae is not None

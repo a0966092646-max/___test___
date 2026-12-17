@@ -67,7 +67,7 @@ class HybridTests(unittest.TestCase):
         at.selectbox(key="single_eval_source").select("批次比較 #1：LSTM").run()
         self.assertFalse(at.exception)
         self.assertEqual(at.metric[4].value, f"{results['LSTM'].da:.2f}%")
-        at.radio(key="display_mode").set_value("七分鐘版展示").run()
+        at.radio(key="display_mode").set_value("七模型展示結果").run()
         self.assertFalse(at.exception)
         self.assertEqual(at.metric[4].value, "72.46%")
         self.assertEqual([(m.value, m.delta) for m in at.metric[-4:]], [

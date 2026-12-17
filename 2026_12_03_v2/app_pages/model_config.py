@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 import streamlit as st
-from hybrid import fit
+from hybrid import fit_workbench
 from engine import DL
 from ml_pipeline import TARGET_COL_DEFAULT
 
@@ -266,6 +266,7 @@ with right_col:
         df, split_cfg
     )
 
+with left_col:
     with st.container(border=True):
         st.markdown("**本次實驗摘要**")
         if source_summaries:
@@ -285,10 +286,17 @@ with right_col:
             "直接使用截至當日的近20日平均振幅，作為下一交易日的振幅預測，以評估機器學習模型的額外改善程度。"
         )
 
-        st.space("small")
+with right_col:
+    with st.container(border=True):
+        st.markdown("**訓練與比較**")
         st.caption(
             "使用相同資料、特徵及時間驗證方式，可保留原五模型比較，或加入 GRU、LSTM 比較七模型。"
         )
+        quick_hist = st.checkbox("HistGradientBoosting 快速試跑（50 輪）", value=False)
+        reuse_hist = st.checkbox("HistGradientBoosting 設定相同時沿用結果", value=True)
+        st.caption("快速試跑只調整 HistGradientBoosting，單一訓練與模型比較都適用。正式評分請關閉快速試跑。取消沿用即可重新訓練。")
+        hist_options = dict(cache=st.session_state.setdefault("hist_cache_v1", {}),
+                            quick=quick_hist, reuse=reuse_hist)
         btn_left, btn_right = st.columns(2)
         with btn_left:
             train_clicked = st.button(
@@ -308,8 +316,8 @@ with right_col:
             )
 
         seven=st.button("一鍵比較七種模型",key="compare_seven",width="stretch",disabled=not selected_features or target_col!=TARGET_COL_DEFAULT)
-        if st.button("直接查看七分鐘版展示",width="stretch"):
-            st.session_state["display_mode"]="七分鐘版展示"
+        if st.button("查看七模型展示結果（免訓練）", key="show_demo", width="stretch", help="讀取專題預存的七種模型結果，不套用目前設定，也不會覆蓋自訂實驗。"):
+            st.session_state["display_mode"]="七模型展示結果"
             st.switch_page("app_pages/evaluation_results.py")
         if len(selected_features) == 0:
             st.warning("請至少勾選一個特徵欄位才能開始訓練。", title="尚未選擇特徵")
@@ -318,7 +326,7 @@ with right_col:
             try:
                 next_run_id = int(st.session_state.get("run_counter", 0)) + 1
                 with st.spinner("正在執行時間序列交叉驗證與模型訓練..."):
-                    result = fit(options=net_options,progress=st.empty().caption,
+                    result = fit_workbench(**hist_options, options=net_options,progress=st.empty().caption,
                         df=df,
                         split_cfg=split_cfg,
                         model_cfg=model_cfg,
@@ -402,7 +410,7 @@ with right_col:
                         random_state=random_state,
                     )
                     try:
-                        comp_res = fit(options=net_options,progress=step_caption.caption,
+                        comp_res = fit_workbench(**hist_options, options=net_options,progress=step_caption.caption,
                             df=df,
                             split_cfg=split_cfg,
                             model_cfg=comp_cfg,

@@ -153,14 +153,14 @@ baseline_all_mae = compute_baseline_mae(
 )
 
 st.title("評估結果")
-mode=st.radio("結果來源",["七分鐘版展示","自訂實驗"],horizontal=True,key="display_mode",persist_state="session")
-demo=mode=="七分鐘版展示"
+mode=st.radio("結果來源",["七模型展示結果","自訂實驗"],horizontal=True,key="display_mode",persist_state="session")
+demo=mode=="七模型展示結果"
 if demo:
     if "demo_results" not in st.session_state:
         st.session_state["demo_results"]=showcase()
     comp_dict=st.session_state["demo_results"]
     comp_results_list=list(comp_dict.values())
-    comp_errors={};comp_is_complete=True;comp_run_id=0;comp_config=None;comp_timestamp="七分鐘版展示"
+    comp_errors={};comp_is_complete=True;comp_run_id=0;comp_config=None;comp_timestamp="七模型展示結果"
     manual_result=None
     st.caption("七分鐘版第 22、45 頁｜952 筆保留測試資料。GRU、LSTM 為三種子逐日平均，直方圖梯度提升樹採線上匯出值。原樣本含次日品質篩選，僅供歷史評估。")
 else:
@@ -316,7 +316,7 @@ with tab_single:
             if baseline_all_mae is not None
             else ""
         )
-        prefix_note="七分鐘版展示" if demo else f"實驗 #{result.run_id}"
+        prefix_note="七模型展示結果" if demo else f"實驗 #{result.run_id}"
         cv_more=f"、RMSE：{result.cv_rmse_mean:.2f}、R²：{result.cv_r2_mean:.4f}" if np.isfinite(result.cv_rmse_mean) else "（原紀錄僅有五折平均 MAE）"
         st.caption(f"{prefix_note}（{result.model_name}）｜{result.cv_folds} 折時間序列驗證平均 MAE：{result.cv_mae_mean:.3f}{cv_more}{all_note}")
     with kpi_cols[4]:
